@@ -54,6 +54,9 @@
       els.deleteDialog.returnValue = 'cancel'
       els.deleteDialog.showModal()
     })
+    for (const button of els.deleteDialog.querySelectorAll('button')) {
+      button.addEventListener('click', () => els.deleteDialog.close(button.value))
+    }
     els.deleteDialog.addEventListener('close', () => {
       if (els.deleteDialog.returnValue === 'delete') removeSource()
     })
@@ -78,12 +81,11 @@
     setLoading(true)
     try {
       const data = await client.listWallets()
-      state.wallets = Array.isArray(data?.wallets) ? data.wallets : []
+      state.wallets = Array.isArray(data?.wallets) ? data.wallets.filter(w => w.recipient) : []
       renderWalletOptions()
       await loadSelectedSource()
       setStatus('Wallets refreshed.', 'positive')
     } catch (error) {
-      console.error('[paysplit admin] Refresh failed.', error)
       setStatus(error.message || String(error), 'negative')
       await client.notify('negative', error)
     } finally {
@@ -122,6 +124,10 @@
 
     setLoading(true)
     try {
+      state.source = null
+      state.targets = []
+      renderSource()
+      renderTargets()
       const data = await client.getSource(walletId)
       if (walletId !== selectedWalletId()) return
       renderRecent(data?.recent || [])
@@ -133,7 +139,6 @@
       renderSource()
       renderTargets()
     } catch (error) {
-      console.error('[paysplit admin] Source load failed.', {walletId, error})
       setStatus(error.message || String(error), 'negative')
       await client.notify('negative', error)
     } finally {
@@ -146,6 +151,7 @@
     for (const row of rows) {
       const item = document.createElement('p')
       item.textContent = row.amount_sat + ' sats · ' + row.status + ' · ' +
+        (row.destination || row.target_id) + ' · ' +
         (row.target_payment_hash || row.source_payment_hash) + ' '
       item.style.overflowWrap = 'anywhere'
       if (row.status === 'pending' && row.checking_id && row.target_payment_hash) {
@@ -216,9 +222,9 @@
           <input
             class="target-percent"
             type="number"
-            min="1"
+            min="0.01"
             max="100"
-            step="1"
+            step="0.01"
             value="${htmlAttr(target.percent || '')}"
           />
         </td>
@@ -293,7 +299,6 @@
       setStatus('PaySplit configuration saved.', 'positive')
       await client.notify('positive', 'PaySplit configuration saved.')
     } catch (error) {
-      console.error('[paysplit admin] Save failed.', {payload, error})
       setStatus(error.message || String(error), 'negative')
       await client.notify('negative', error)
     } finally {
@@ -315,7 +320,6 @@
       setStatus('PaySplit configuration deleted.', 'positive')
       await client.notify('positive', 'PaySplit configuration deleted.')
     } catch (error) {
-      console.error('[paysplit admin] Delete failed.', {walletId, error})
       setStatus(error.message || String(error), 'negative')
       await client.notify('negative', error)
     } finally {
@@ -344,7 +348,7 @@
 
     return {
       enabled: Boolean(els.enabledInput.checked),
-      maxAmount: numericValue(els.maxAmountInput.value),
+      maxAmount: Number(els.maxAmountInput.value),
       feeReserveSat: Number(els.feeReserve.value),
       notificationChannels: els.notificationChannels
         .filter(input => input.checked)
@@ -356,22 +360,29 @@
   }
 
   function validatePayload(payload) {
+    if (!Number.isSafeInteger(payload.maxAmount) || payload.maxAmount < 0) {
+      return 'Use a nonnegative whole-sat maximum.'
+    }
     if (!Number.isSafeInteger(payload.feeReserveSat) || payload.feeReserveSat < 0) {
       return 'Use a nonnegative whole-sat fee reserve.'
     }
     if (!payload.walletId) return 'Select a source wallet.'
     let total = 0
+    let calls = 0
     for (const target of payload.targets) {
+      calls += target.lnurl.startsWith('wallet:') ? 2 : 1
+      if (calls > 20) return 'Allow up to 20 wallet calls, counting each internal target twice.'
       if (!target.alias) return 'Each target needs an alias.'
       if (!looksLikeLnurlTarget(target.lnurl)) {
-        return 'Each target needs a Lightning Address or LNURL-pay.'
+        return 'Select a wallet or enter a Lightning address or LNURL-pay target.'
       }
-      if (!target.percent || target.percent <= 0 || target.percent > 100) {
-        return 'Each target percentage must be between 1 and 100.'
+      if (target.percent < 0.01 || target.percent > 100 ||
+          Math.abs(target.percent * 100 - Math.round(target.percent * 100)) > 0.000001) {
+        return 'Use percentages from 0.01 to 100 with at most two decimals.'
       }
-      total += target.percent
+      total += Math.round(target.percent * 100)
     }
-    if (total > 100) return 'Total split percentage cannot exceed 100.'
+    if (total > 10000) return 'Total split percentage cannot exceed 100.'
     return ''
   }
 
@@ -412,6 +423,7 @@
 
   function setLoading(loading) {
     state.loading = loading
+    els.walletSelect.disabled = loading
     els.saveButton.disabled = loading
     els.deleteButton.disabled = loading
     els.refreshButton.disabled = loading

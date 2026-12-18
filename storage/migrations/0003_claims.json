@@ -31,6 +31,13 @@
       "field": "checking_id",
       "type": "string",
       "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "splits",
+      "field": "destination",
+      "type": "string",
+      "default": ""
     }
   ]
 }

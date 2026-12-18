@@ -13,11 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Test packaged component and check admin scripts
@@ -42,3 +44,21 @@ jobs:
         run: |
           ./dev/build.sh
           python -m unittest discover -s dev -p 'test_*.py'
+      - uses: actions/checkout@v7
+        with:
+          repository: lnbits/lnbits
+          ref: 8cb59c1d92a57280687e5729b7a15babe443eef2
+          path: .ci/core
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: '3.12'
+          working-directory: .ci/core
+      - working-directory: .ci/core
+        run: uv sync --locked
+      - name: Validate archive and replay a receipt on LNbits with FakeWallet
+        env:
+          LNBITS_CORE_PATH: ${{ github.workspace }}/.ci/core
+        run: |
+          git archive --prefix=paysplit/ --format=zip -o "$RUNNER_TEMP/paysplit.zip" HEAD
+          "$LNBITS_CORE_PATH/.venv/bin/python" dev/host_check.py "$RUNNER_TEMP/paysplit.zip"

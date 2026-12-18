@@ -20,6 +20,7 @@
       "properties": {
         "id": {"type": "string", "description": "LNbits wallet ID."},
         "name": {"type": "string", "description": "Wallet display name."},
+        "recipient": {"type": "boolean"},
         "currency": {"type": "string", "nullable": true}
       }
     },
@@ -89,7 +90,7 @@
           "type": "string",
           "description": "Lightning Address, LNURL-pay or wallet:ID for a different owned Lightning wallet."
         },
-        "percent": {"type": "number", "minimum": 0, "maximum": 100},
+        "percent": {"type": "number", "minimum": 0.01, "maximum": 100, "multipleOf": 0.01},
         "created_at": {"type": "integer", "format": "int64"},
         "updated_at": {"type": "integer", "format": "int64"}
       }
@@ -104,7 +105,7 @@
           "type": "string",
           "description": "Lightning Address, LNURL-pay or wallet:ID for a different owned Lightning wallet."
         },
-        "percent": {"type": "number", "minimum": 0, "maximum": 100}
+        "percent": {"type": "number", "minimum": 0.01, "maximum": 100, "multipleOf": 0.01}
       }
     },
     "SaveSourceRequest": {

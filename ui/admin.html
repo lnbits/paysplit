@@ -128,10 +128,8 @@
       <datalist id="recipients"></datalist>
       <dialog id="deleteDialog">
         <p>Delete this wallet's split rules? Transfer records are retained.</p>
-        <form method="dialog">
-          <button type="submit" value="cancel">Cancel</button>
-          <button type="submit" value="delete">Delete config</button>
-        </form>
+        <button type="button" value="cancel">Cancel</button>
+        <button type="button" value="delete">Delete config</button>
       </dialog>
       <section class="paysplit-actions">
         <button id="deleteButton" class="paysplit-button danger" type="button">
@@ -146,7 +144,7 @@
 
       <section class="paysplit-card">
         <h2>Recent transfers</h2>
-        <p>Check reserved transfers against wallet history. Refresh checks status only and never resends funds.</p>
+        <p>Unsent shares have not been dispatched. Check reserved and unconfirmed shares against wallet history. Checking a payment never resends funds.</p>
         <div id="recent" aria-live="polite"></div>
       </section>
       <section id="statusBox" class="paysplit-status" hidden></section>

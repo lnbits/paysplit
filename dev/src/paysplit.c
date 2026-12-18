@@ -822,8 +822,8 @@ static bool internal_target(const char *target) {
   return strncmp(target, "wallet:", 7) == 0;
 }
 
-static bool owned_recipient(const char *id, const char *source) {
-  if (!valid_id(id) || !strcmp(source, id)) return false;
+static bool owned_lightning_wallet(const char *id) {
+  if (!valid_id(id)) return false;
   lnbits_extension_host_list_user_wallets_response_t response = {0};
   lnbits_extension_host_list_user_wallets(&response);
   bool found = false;
@@ -882,38 +882,46 @@ char *save_source(const char *request_json) {
   TargetList targets = parse_targets_array(targets_array);
   free(targets_array);
 
-  if (!valid_id(wallet_id)) {
+  if (!owned_lightning_wallet(wallet_id)) {
     free(wallet_id);
     free(wallet_name);
     free_target_list(&targets);
     return error_json("Select a source wallet.");
   }
 
-  double reserve = json_number_value(request_json, "feeReserveSat", 0);
+  double reserve = json_number_value(request_json, "feeReserveSat",
+                                     json_field(request_json, "feeReserveSat") ? NAN : 0);
+  double maximum = json_number_value(request_json, "maxAmount",
+                                     json_field(request_json, "maxAmount") ? NAN : 0);
   if (!isfinite(reserve) || reserve < 0 || reserve > 2100000000000000.0 ||
-      floor(reserve) != reserve || targets.len > 200) {
-    return error_json("Invalid reserve or more than 200 targets.");
+      !isfinite(maximum) || maximum < 0 || maximum > 2100000000000000.0 ||
+      floor(reserve) != reserve || floor(maximum) != maximum) {
+    return error_json("Use nonnegative whole sats for reserve and maximum.");
   }
-  double total_percent = 0.0;
+  unsigned int wallet_calls = 0;
+  unsigned int total_basis_points = 0;
   for (size_t i = 0; i < targets.len; i++) {
-    if (!isfinite(targets.items[i].percent) || targets.items[i].percent <= 0 || targets.items[i].percent > 100) {
-      free(wallet_id);
-      free(wallet_name);
-      free_target_list(&targets);
-      return error_json("Each target percentage must be between 1 and 100.");
+    // Default LNbits event budget. Internal sends also create an invoice.
+    wallet_calls += internal_target(targets.items[i].lnurl) ? 2 : 1;
+    if (wallet_calls > 20) return error_json("Too many targets for the wallet call budget.");
+    double percent = targets.items[i].percent;
+    if (!isfinite(percent) || percent < 0.01 || percent > 100 ||
+        fabs(percent * 100 - round(percent * 100)) > 0.000001) {
+      return error_json("Use percentages from 0.01 to 100 with at most two decimals.");
     }
     if (internal_target(targets.items[i].lnurl)
-        ? !owned_recipient(targets.items[i].lnurl + 7, wallet_id)
+        ? !strcmp(targets.items[i].lnurl + 7, wallet_id) ||
+          !owned_lightning_wallet(targets.items[i].lnurl + 7)
         : !looks_like_lnurl_target(targets.items[i].lnurl)) {
       free(wallet_id);
       free(wallet_name);
       free_target_list(&targets);
       return error_json("Select a different owned Lightning wallet, Lightning Address or LNURL-pay.");
     }
-    total_percent += targets.items[i].percent;
+    total_basis_points += (unsigned int)round(percent * 100);
   }
 
-  if (total_percent > 100.0) {
+  if (total_basis_points > 10000) {
     free(wallet_id);
     free(wallet_name);
     free_target_list(&targets);
@@ -929,7 +937,7 @@ char *save_source(const char *request_json) {
     .wallet_id = wallet_id,
     .wallet_name = wallet_name && *wallet_name ? wallet_name : wallet_id,
     .fee_reserve_sat = (int64_t)reserve,
-    .max_amount = (int64_t)json_number_value(request_json, "maxAmount", 0),
+    .max_amount = (int64_t)maximum,
     .enabled = json_bool_value(request_json, "enabled", true),
     .notification_channels = parse_notification_channels(request_json, "notificationChannels"),
     .created_at = existing.created_at ? existing.created_at : now,
@@ -1007,23 +1015,26 @@ char *delete_source(const char *request_json) {
 }
 
 static bool save_split(const char *id, const char *wallet, const char *target,
-                       const char *source_hash, const char *recipient, int64_t sats,
+                       const char *source_hash, const char *recipient, const char *destination,
+                       int64_t sats,
                        uint64_t created, const char *status, const char *hash,
                        const char *checking_id, const char *error) {
   Buffer row;
   buffer_init(&row);
+  char *address = json_escape(destination);
   char *reason = json_escape(error);
   char *check = json_escape(checking_id);
   char *payment = json_escape(hash);
   buffer_append(&row,
     "{\"id\":\"%s\",\"source_wallet_id\":\"%s\",\"target_id\":\"%s\","
     "\"source_payment_hash\":\"%s\",\"recipient_wallet\":\"%s\","
-    "\"amount_sat\":%lld,\"created_at\":%llu,\"status\":\"%s\","
+    "\"destination\":\"%s\",\"amount_sat\":%lld,\"created_at\":%llu,\"status\":\"%s\","
     "\"target_payment_hash\":\"%s\",\"checking_id\":\"%s\",\"error\":\"%s\"}",
-    id, wallet, target, source_hash, recipient, (long long)sats,
+    id, wallet, target, source_hash, recipient, address, (long long)sats,
     (unsigned long long)created, status, payment, check, reason);
   bool ok = lnbits_storage_set(SPLIT_TABLE, row.data);
   free(row.data);
+  free(address);
   free(reason);
   free(check);
   free(payment);
@@ -1121,7 +1132,7 @@ static char *refresh_split(const char *json) {
   char *target = json_string_value(row, "target_id");
   char *recipient = json_string_value(row, "recipient_wallet");
   if (!valid_id(source_hash) || !valid_id(target) || (*recipient && !valid_id(recipient)) ||
-      !save_split(id, wallet, target, source_hash, recipient, sats,
+      !save_split(id, wallet, target, source_hash, recipient, json_string_value(row, "destination"), sats,
         (uint64_t)json_number_value(row, "created_at", 0), next, hash, checking, ""))
     return error_json("Could not save payment status.");
   return ok_json(result.success ? "{\"status\":\"success\"}" : "{\"status\":\"failed\"}");
@@ -1204,26 +1215,44 @@ char *record_payment(const char *event_json) {
     finish_transaction(false);
     return ok_json("{\"skipped\":\"already claimed\"}");
   }
+  // Commit the entire plan with the claim. A trap leaves a visible boundary
+  // between ambiguous sends (reserved) and untouched destinations (unsent).
+  uint64_t now = lnbits_now();
+  typedef struct { char *id; int64_t sats; } Transfer;
+  Transfer *plan = calloc(targets.len, sizeof(Transfer));
+  if (targets.len && !plan) abort();
+  for (size_t i = 0; i < targets.len; i++) {
+    Target *t = &targets.items[i];
+    bool internal = internal_target(t->lnurl);
+    uint64_t bps = (uint64_t)round(t->percent * 100);
+    int64_t share = (amount_sat / 10000) * bps + (amount_sat % 10000) * bps / 10000;
+    if (!internal) share -= source.fee_reserve_sat;
+    if (share <= 0) continue;
+    plan[i] = (Transfer){lnbits_random_id("split"), share};
+    if (!save_split(plan[i].id, wallet_id, t->id, payment_hash,
+                    internal ? t->lnurl + 7 : "", t->lnurl, share,
+                    now, "unsent", "", "", "")) {
+      finish_transaction(false);
+      return error_json("Could not record the full transfer plan.");
+    }
+  }
   if (!finish_transaction(true)) return error_json("Could not reserve payment.");
 
   uint32_t sent = 0;
   uint32_t failed = 0;
   uint32_t pending = 0;
-  uint64_t now = lnbits_now();
   Buffer notification;
   buffer_init(&notification);
   buffer_append(&notification, "Received amount: %lld sats", (long long)amount_sat);
 
   for (size_t i = 0; i < targets.len; i++) {
-    int64_t split_sat = (int64_t)floor(((double)amount_sat * targets.items[i].percent) / 100.0);
+    if (!plan[i].id) continue;
+    int64_t split_sat = plan[i].sats;
     Target *t = &targets.items[i];
     bool internal = internal_target(t->lnurl);
     const char *recipient = internal ? t->lnurl + 7 : "";
-    if (!internal) split_sat -= source.fee_reserve_sat;
-    if (split_sat <= 0) continue;
-
-    char *split_id = lnbits_random_id("split");
-    if (!save_split(split_id, wallet_id, t->id, payment_hash, recipient, split_sat,
+    char *split_id = plan[i].id;
+    if (!save_split(split_id, wallet_id, t->id, payment_hash, recipient, t->lnurl, split_sat,
                     now, "reserved", "", "", ""))
       return error_json("Could not reserve transfer.");
     LnbitsPayResponse pay_response = internal
@@ -1232,8 +1261,12 @@ char *record_payment(const char *event_json) {
                          "PaySplit split payment", (uint64_t)split_sat, NULL);
     if (pay_response.ok && pay_response.amount_msat != (uint64_t)split_sat * 1000)
       return error_json("Unexpected transfer amount. Review the wallet.");
-    const char *outcome = pay_response.success ? "success" :
-      pay_response.pending ? "pending" : "fail";
+    bool confirmed = pay_response.ok && pay_response.success && !pay_response.pending &&
+                     !strcmp(pay_response.status, "success") && *pay_response.payment_hash;
+    bool rejected = !pay_response.pending && !pay_response.success &&
+                    (!strcmp(pay_response.status, "fail") || !strcmp(pay_response.status, "failed"));
+    const char *outcome = confirmed ? "success" : rejected ? "fail" :
+      pay_response.pending ? "pending" : "unconfirmed";
     const char *label = targets.items[i].alias && *targets.items[i].alias ?
       targets.items[i].alias : targets.items[i].lnurl;
     buffer_append(
@@ -1243,14 +1276,14 @@ char *record_payment(const char *event_json) {
       label,
       (long long)split_sat,
       outcome);
-    if (!save_split(split_id, wallet_id, t->id, payment_hash, recipient, split_sat, now,
+    if (!save_split(split_id, wallet_id, t->id, payment_hash, recipient, t->lnurl, split_sat, now,
                     !strcmp(outcome, "fail") ? "failed" : outcome,
                     pay_response.payment_hash, pay_response.checking_id, pay_response.error))
       return error_json("Could not record transfer. Review the wallet.");
 
-    if (pay_response.success) {
+    if (confirmed) {
       sent++;
-    } else if (pay_response.pending) {
+    } else if (!rejected) {
       pending++;
     } else {
       failed++;
@@ -1263,6 +1296,7 @@ char *record_payment(const char *event_json) {
     free(pay_response.status);
   }
 
+  free(plan);
   send_payment_notifications(notification.data, source.notification_channels);
   free(notification.data);
 

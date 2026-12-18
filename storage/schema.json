@@ -123,6 +123,11 @@
           "name": "checking_id",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "default": ""
         }
       ]
     },
