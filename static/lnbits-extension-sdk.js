@@ -26,6 +26,12 @@
         return request(`${baseUrl}/sources/${encodeURIComponent(walletId)}`)
       },
 
+      refreshSplit(id) {
+        return request(`${baseUrl}/splits/${encodeURIComponent(id)}/refresh`, {
+          method: 'POST', body: {}
+        })
+      },
+
       saveSource(payload) {
         return request(`${baseUrl}/sources`, {
           method: 'POST',

@@ -1,0 +1,44 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test packaged component and check admin scripts
+        run: |
+          python -m pip install wasmtime==51.0.0
+          node --check static/admin.js
+          node --check static/lnbits-extension-sdk.js
+          python -m unittest discover -s dev -p 'test_*.py'
+      - name: Install WASI SDK and wit-bindgen
+        working-directory: /tmp
+        run: |
+          curl -fsSL --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-x86_64-linux.tar.gz -o sdk.tar.gz
+          curl -fsSL --retry 3 https://github.com/bytecodealliance/wit-bindgen/releases/download/v0.59.0/wit-bindgen-0.59.0-x86_64-linux.tar.gz -o wit.tar.gz
+          echo '0ba8b5bfaeb2adf3f29bab5841d76cf5318ab8e1642ea195f88baba1abd47bce  sdk.tar.gz' | sha256sum -c -
+          echo '06b173e5aa3f3a0f5b5597c3502e2885fc9c63300f59a21151971249dda82bf4  wit.tar.gz' | sha256sum -c -
+          tar xzf sdk.tar.gz
+          tar xzf wit.tar.gz
+      - name: Rebuild and test component
+        env:
+          WASI_SDK_PATH: /tmp/wasi-sdk-33.0-x86_64-linux
+          WIT_BINDGEN: /tmp/wit-bindgen-0.59.0-x86_64-linux/wit-bindgen
+        run: |
+          ./dev/build.sh
+          python -m unittest discover -s dev -p 'test_*.py'

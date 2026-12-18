@@ -52,6 +52,7 @@
         "id": {"type": "string"},
         "wallet_id": {"type": "string"},
         "wallet_name": {"type": "string"},
+        "fee_reserve_sat": {"type":"integer","minimum":0},
         "max_amount": {
           "type": "integer",
           "format": "int64",
@@ -86,7 +87,7 @@
         "alias": {"type": "string"},
         "lnurl": {
           "type": "string",
-          "description": "Lightning Address or LNURL-pay target."
+          "description": "Lightning Address, LNURL-pay or wallet:ID for a different owned Lightning wallet."
         },
         "percent": {"type": "number", "minimum": 0, "maximum": 100},
         "created_at": {"type": "integer", "format": "int64"},
@@ -101,7 +102,7 @@
         "alias": {"type": "string"},
         "lnurl": {
           "type": "string",
-          "description": "Lightning Address or LNURL-pay target."
+          "description": "Lightning Address, LNURL-pay or wallet:ID for a different owned Lightning wallet."
         },
         "percent": {"type": "number", "minimum": 0, "maximum": 100}
       }
@@ -112,6 +113,7 @@
       "properties": {
         "walletId": {"type": "string"},
         "walletName": {"type": "string"},
+        "feeReserveSat": {"type":"integer","minimum":0,"default":0},
         "maxAmount": {
           "type": "integer",
           "format": "int64",
@@ -135,6 +137,7 @@
       "type": "object",
       "required": ["source", "targets"],
       "properties": {
+        "recent": {"type":"array","items":{"type":"object"}},
         "source": {"$ref": "#/schemas/Source", "nullable": true},
         "targets": {"type": "array", "items": {"$ref": "#/schemas/Target"}}
       }
@@ -269,6 +272,16 @@
         "400": {"$ref": "#/commonResponses/400"},
         "403": {"$ref": "#/commonResponses/403"},
         "413": {"$ref": "#/commonResponses/413"}
+      }
+    },
+    "refresh-split": {
+      "summary": "Check a pending transfer without resending",
+      "operationId": "paysplit_refresh_split",
+      "parameters": [
+        {"name":"split_id","in":"path","required":true,"schema":{"type":"string"}}
+      ],
+      "responses": {
+        "200": {"description":"Verified transfer status or an extension error."}
       }
     },
     "delete-source": {

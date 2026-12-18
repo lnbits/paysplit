@@ -21,6 +21,10 @@
     Object.assign(els, {
       addTargetButton: document.getElementById('addTargetButton'),
       deleteButton: document.getElementById('deleteButton'),
+      recipients: document.getElementById('recipients'),
+      feeReserve: document.getElementById('feeReserve'),
+      recent: document.getElementById('recent'),
+      deleteDialog: document.getElementById('deleteDialog'),
       enabledInput: document.getElementById('enabledInput'),
       maxAmountInput: document.getElementById('maxAmountInput'),
       notificationDropdown: document.getElementById('notificationDropdown'),
@@ -45,7 +49,14 @@
       renderTargets()
     })
     els.saveButton.addEventListener('click', save)
-    els.deleteButton.addEventListener('click', removeSource)
+    els.deleteButton.addEventListener('click', () => {
+      if (!selectedWalletId()) return
+      els.deleteDialog.returnValue = 'cancel'
+      els.deleteDialog.showModal()
+    })
+    els.deleteDialog.addEventListener('close', () => {
+      if (els.deleteDialog.returnValue === 'delete') removeSource()
+    })
     els.walletSelect.addEventListener('change', loadSelectedSource)
     els.targetsBody.addEventListener('input', onTargetInput)
     els.targetsBody.addEventListener('click', onTargetClick)
@@ -92,6 +103,15 @@
 
   async function loadSelectedSource() {
     const walletId = selectedWalletId()
+    els.recent.replaceChildren()
+    els.recipients.replaceChildren()
+    for (const wallet of state.wallets) {
+      if (wallet.id === walletId || !wallet.recipient) continue
+      const option = document.createElement('option')
+      option.value = 'wallet:' + wallet.id
+      option.label = wallet.name || wallet.id
+      els.recipients.append(option)
+    }
     if (!walletId) {
       state.source = null
       state.targets = []
@@ -103,6 +123,8 @@
     setLoading(true)
     try {
       const data = await client.getSource(walletId)
+      if (walletId !== selectedWalletId()) return
+      renderRecent(data?.recent || [])
       state.source = data?.source || null
       state.targets = Array.isArray(data?.targets) ? data.targets : []
       if (!state.targets.length) {
@@ -119,7 +141,38 @@
     }
   }
 
+  function renderRecent(rows) {
+    els.recent.replaceChildren()
+    for (const row of rows) {
+      const item = document.createElement('p')
+      item.textContent = row.amount_sat + ' sats · ' + row.status + ' · ' +
+        (row.target_payment_hash || row.source_payment_hash) + ' '
+      item.style.overflowWrap = 'anywhere'
+      if (row.status === 'pending' && row.checking_id && row.target_payment_hash) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'paysplit-button'
+        button.textContent = 'Check payment'
+        button.addEventListener('click', async () => {
+          button.disabled = true
+          try {
+            const result = await client.refreshSplit(row.id)
+            row.status = result.status
+            if (item.isConnected) renderRecent(rows)
+          } catch (error) {
+            setStatus(error.message || String(error), 'negative')
+          } finally {
+            button.disabled = false
+          }
+        })
+        item.append(button)
+      }
+      els.recent.append(item)
+    }
+  }
+
   function renderSource() {
+    els.feeReserve.value = state.source?.fee_reserve_sat || 0
     els.enabledInput.checked = state.source?.enabled !== false
     els.maxAmountInput.value = state.source?.max_amount || ''
     const channels = state.source?.notification_channels || []
@@ -154,8 +207,9 @@
         <td>
           <input
             class="target-lnurl"
+            list="recipients"
             value="${htmlAttr(target.lnurl || '')}"
-            placeholder="name@example.com or LNURL..."
+            placeholder="Select a wallet or enter an address"
           />
         </td>
         <td>
@@ -228,7 +282,8 @@
       await client.requestBackgroundPaymentPermission({
         walletId: wallet.id,
         maxAmount: payload.maxAmount || 1000,
-        destinationPolicy: 'external_allowed'
+        destinationPolicy: payload.targets.every(t => t.lnurl.startsWith('wallet:'))
+          ? 'own_wallets_only' : 'external_allowed'
       })
       const data = await client.saveSource(payload)
       state.source = data?.source || null
@@ -249,7 +304,6 @@
   async function removeSource() {
     const walletId = selectedWalletId()
     if (!walletId) return
-    if (!window.confirm('Delete PaySplit config for this wallet?')) return
 
     setLoading(true)
     try {
@@ -291,6 +345,7 @@
     return {
       enabled: Boolean(els.enabledInput.checked),
       maxAmount: numericValue(els.maxAmountInput.value),
+      feeReserveSat: Number(els.feeReserve.value),
       notificationChannels: els.notificationChannels
         .filter(input => input.checked)
         .map(input => input.value),
@@ -301,6 +356,9 @@
   }
 
   function validatePayload(payload) {
+    if (!Number.isSafeInteger(payload.feeReserveSat) || payload.feeReserveSat < 0) {
+      return 'Use a nonnegative whole-sat fee reserve.'
+    }
     if (!payload.walletId) return 'Select a source wallet.'
     let total = 0
     for (const target of payload.targets) {
@@ -320,6 +378,7 @@
   function looksLikeLnurlTarget(value) {
     const text = String(value || '').trim()
     return (
+      /^wallet:[A-Za-z0-9_-]+$/.test(text) ||
       text.includes('@') ||
       text.toLowerCase().startsWith('lnurl') ||
       text.toLowerCase().startsWith('lightning:')

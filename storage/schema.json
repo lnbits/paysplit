@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "tables": {
     "sources": {
       "fields": [
@@ -36,6 +36,11 @@
         {
           "name": "updated_at",
           "type": "datetime"
+        },
+        {
+          "name": "fee_reserve_sat",
+          "type": "integer",
+          "default": 0
         }
       ]
     },
@@ -108,6 +113,24 @@
         {
           "name": "created_at",
           "type": "datetime"
+        },
+        {
+          "name": "recipient_wallet",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "checking_id",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    "claims": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
         }
       ]
     }

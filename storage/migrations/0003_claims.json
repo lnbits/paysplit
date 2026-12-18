@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "operations": [
+    {
+      "op": "create_table",
+      "table": "claims",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "op": "add_field",
+      "table": "sources",
+      "field": "fee_reserve_sat",
+      "type": "integer",
+      "default": 0
+    },
+    {
+      "op": "add_field",
+      "table": "splits",
+      "field": "recipient_wallet",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "splits",
+      "field": "checking_id",
+      "type": "string",
+      "default": ""
+    }
+  ]
+}

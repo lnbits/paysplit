@@ -1,32 +1,42 @@
 {
   "id": "paysplit",
   "name": "PaySplit",
-  "short_description": "Split incoming wallet payments to LNURL-pay targets.",
+  "short_description": "Split incoming wallet payments to your own wallets and LNURL-pay targets.",
   "version": "0.2.2",
-  "min_lnbits_version": "1.6.2",
+  "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
     "module": "wasm/module.wasm",
     "exports": [
       {
         "name": "list-wallets",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "get-source",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "save-source",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "delete-source",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "record-payment",
-        "visibility": "event"
+        "visibility": "event",
+        "sync": true
+      },
+      {
+        "name": "refresh-split",
+        "visibility": "authenticated",
+        "sync": true
       }
     ]
   },
@@ -71,6 +81,15 @@
       "path_params": {
         "wallet_id": "walletId"
       }
+    },
+    {
+      "method": "POST",
+      "path": "/splits/{split_id}/refresh",
+      "export": "refresh-split",
+      "auth": "user",
+      "path_params": {
+        "split_id": "splitId"
+      }
     }
   ],
   "permissions": [
@@ -97,6 +116,24 @@
     {
       "id": "ext.storage.write",
       "description": "Save PaySplit source wallet and target configuration."
+    },
+    {
+      "id": "ext.storage.transaction",
+      "description": "Reserve incoming payments atomically before spending."
+    },
+    {
+      "id": "wallet.payments.refresh",
+      "description": "Check pending split transfers for the wallet owner."
+    },
+    {
+      "id": "wallet.create_invoice_public",
+      "description": "Issue an invoice for a configured wallet owned by the recipient account.",
+      "policies": [
+        {
+          "table": "splits",
+          "wallet_field": "recipient_wallet"
+        }
+      ]
     }
   ]
 }

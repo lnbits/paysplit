@@ -14,15 +14,16 @@ typedef struct paysplit_string_t {
   size_t len;
 } paysplit_string_t;
 
-typedef struct lnbits_extension_host_storage_get_request_t {
-  paysplit_string_t   table;
-  paysplit_string_t   id;
-} lnbits_extension_host_storage_get_request_t;
-
 typedef struct {
   bool is_some;
   paysplit_string_t val;
 } paysplit_option_string_t;
+
+typedef struct lnbits_extension_host_storage_get_request_t {
+  paysplit_string_t   table;
+  paysplit_string_t   id;
+  paysplit_option_string_t   tx_id;
+} lnbits_extension_host_storage_get_request_t;
 
 typedef struct lnbits_extension_host_storage_get_response_t {
   paysplit_option_string_t   data_json;
@@ -31,6 +32,7 @@ typedef struct lnbits_extension_host_storage_get_response_t {
 typedef struct lnbits_extension_host_storage_set_request_t {
   paysplit_string_t   table;
   paysplit_string_t   data_json;
+  paysplit_option_string_t   tx_id;
 } lnbits_extension_host_storage_set_request_t;
 
 typedef struct lnbits_extension_host_storage_set_response_t {
@@ -51,6 +53,7 @@ typedef struct lnbits_extension_host_storage_paginated_request_t {
   bool   descending;
   uint32_t   limit;
   uint32_t   offset;
+  paysplit_option_string_t   tx_id;
 } lnbits_extension_host_storage_paginated_request_t;
 
 typedef struct lnbits_extension_host_storage_paginated_response_t {
@@ -61,6 +64,7 @@ typedef struct lnbits_extension_host_storage_paginated_response_t {
 typedef struct lnbits_extension_host_storage_delete_request_t {
   paysplit_string_t   table;
   paysplit_string_t   id;
+  paysplit_option_string_t   tx_id;
 } lnbits_extension_host_storage_delete_request_t;
 
 typedef struct lnbits_extension_host_storage_delete_response_t {
@@ -109,6 +113,8 @@ typedef struct lnbits_extension_host_user_wallet_summary_t {
   paysplit_string_t   id;
   paysplit_string_t   name;
   paysplit_option_string_t   currency;
+  paysplit_string_t   wallet_type;
+  bool   receiving_ready;
 } lnbits_extension_host_user_wallet_summary_t;
 
 typedef struct {
@@ -150,7 +156,56 @@ typedef struct lnbits_extension_host_send_user_notification_response_t {
   bool   queued;
 } lnbits_extension_host_send_user_notification_response_t;
 
+typedef struct lnbits_extension_host_transaction_t {
+  paysplit_string_t   tx_id;
+} lnbits_extension_host_transaction_t;
+
+typedef struct lnbits_extension_host_outcome_t {
+  bool   ok;
+} lnbits_extension_host_outcome_t;
+
+typedef struct lnbits_extension_host_create_invoice_public_request_t {
+  paysplit_string_t   source_id;
+  double   amount;
+  paysplit_string_t   currency;
+  paysplit_string_t   memo;
+  paysplit_list_tuple2_string_string_t   extra;
+} lnbits_extension_host_create_invoice_public_request_t;
+
+typedef struct lnbits_extension_host_invoice_t {
+  paysplit_string_t   payment_hash;
+  paysplit_string_t   payment_request;
+} lnbits_extension_host_invoice_t;
+
+typedef struct lnbits_extension_host_pay_invoice_request_t {
+  paysplit_string_t   wallet_id;
+  paysplit_string_t   payment_request;
+  paysplit_option_u64_t   max_sat;
+  paysplit_string_t   description;
+  paysplit_list_tuple2_string_string_t   extra;
+} lnbits_extension_host_pay_invoice_request_t;
+
+typedef struct lnbits_extension_host_refresh_request_t {
+  paysplit_string_t   wallet_id;
+  paysplit_string_t   checking_id;
+} lnbits_extension_host_refresh_request_t;
+
+typedef struct lnbits_extension_host_refresh_response_t {
+  paysplit_string_t   checking_id;
+  paysplit_string_t   payment_hash;
+  paysplit_string_t   status;
+  uint64_t   amount_msat;
+  bool   pending;
+  bool   success;
+} lnbits_extension_host_refresh_response_t;
+
 // Imported Functions from `lnbits:extension/host`
+extern void lnbits_extension_host_storage_start_transaction(lnbits_extension_host_transaction_t *ret);
+extern void lnbits_extension_host_storage_commit_transaction(lnbits_extension_host_transaction_t *request, lnbits_extension_host_outcome_t *ret);
+extern void lnbits_extension_host_storage_rollback_transaction(lnbits_extension_host_transaction_t *request, lnbits_extension_host_outcome_t *ret);
+extern void lnbits_extension_host_create_invoice_public(lnbits_extension_host_create_invoice_public_request_t *request, lnbits_extension_host_invoice_t *ret);
+extern void lnbits_extension_host_pay_invoice(lnbits_extension_host_pay_invoice_request_t *request, lnbits_extension_host_pay_invoice_response_t *ret);
+extern void lnbits_extension_host_refresh_payment(lnbits_extension_host_refresh_request_t *request, lnbits_extension_host_refresh_response_t *ret);
 extern void lnbits_extension_host_storage_get(lnbits_extension_host_storage_get_request_t *request, lnbits_extension_host_storage_get_response_t *ret);
 extern void lnbits_extension_host_storage_set(lnbits_extension_host_storage_set_request_t *request, lnbits_extension_host_storage_set_response_t *ret);
 extern void lnbits_extension_host_storage_get_paginated(lnbits_extension_host_storage_paginated_request_t *request, lnbits_extension_host_storage_paginated_response_t *ret);
@@ -167,13 +222,14 @@ void exports_paysplit_list_wallets(paysplit_string_t *request_json, paysplit_str
 void exports_paysplit_get_source(paysplit_string_t *request_json, paysplit_string_t *ret);
 void exports_paysplit_save_source(paysplit_string_t *request_json, paysplit_string_t *ret);
 void exports_paysplit_delete_source(paysplit_string_t *request_json, paysplit_string_t *ret);
+void exports_paysplit_refresh_split(paysplit_string_t *request_json, paysplit_string_t *ret);
 void exports_paysplit_record_payment(paysplit_string_t *event_json, paysplit_string_t *ret);
 
 // Helper Functions
 
-void lnbits_extension_host_storage_get_request_free(lnbits_extension_host_storage_get_request_t *ptr);
-
 void paysplit_option_string_free(paysplit_option_string_t *ptr);
+
+void lnbits_extension_host_storage_get_request_free(lnbits_extension_host_storage_get_request_t *ptr);
 
 void lnbits_extension_host_storage_get_response_free(lnbits_extension_host_storage_get_response_t *ptr);
 
@@ -210,6 +266,18 @@ void lnbits_extension_host_random_id_response_free(lnbits_extension_host_random_
 void lnbits_extension_host_log_request_free(lnbits_extension_host_log_request_t *ptr);
 
 void lnbits_extension_host_send_user_notification_request_free(lnbits_extension_host_send_user_notification_request_t *ptr);
+
+void lnbits_extension_host_transaction_free(lnbits_extension_host_transaction_t *ptr);
+
+void lnbits_extension_host_create_invoice_public_request_free(lnbits_extension_host_create_invoice_public_request_t *ptr);
+
+void lnbits_extension_host_invoice_free(lnbits_extension_host_invoice_t *ptr);
+
+void lnbits_extension_host_pay_invoice_request_free(lnbits_extension_host_pay_invoice_request_t *ptr);
+
+void lnbits_extension_host_refresh_request_free(lnbits_extension_host_refresh_request_t *ptr);
+
+void lnbits_extension_host_refresh_response_free(lnbits_extension_host_refresh_response_t *ptr);
 
 // Sets the string `ret` to reference the input string `s` without copying it
 void paysplit_string_set(paysplit_string_t *ret, const char*s);
