@@ -49,13 +49,13 @@ mkdir -p "$BINDINGS_DIR" "$ROOT_DIR/wasm"
   -Wl,--allow-undefined \
   -o "$BUILD_DIR/paysplit.core.wasm"
 
-npx --yes @bytecodealliance/jco embed \
+npx --yes @bytecodealliance/jco@1.32.1 embed \
   --wit "$ROOT_DIR/wasm/lnbits-extension.wit" \
   --world-name paysplit \
   "$BUILD_DIR/paysplit.core.wasm" \
   -o "$BUILD_DIR/paysplit.typed.wasm"
 
-npx --yes @bytecodealliance/jco new \
+npx --yes @bytecodealliance/jco@1.32.1 new \
   --wasi-reactor \
   "$BUILD_DIR/paysplit.typed.wasm" \
   -o "$ROOT_DIR/wasm/module.wasm"

@@ -60,29 +60,112 @@ class PaymentNotificationsTest(unittest.TestCase):
         self.payments = []
         self.queued = True
 
+        self.claims = {}
+        self.tx = None
+        self.commit_ok = True
+        self.dispatch_error = False
+        self.refresh_hash = "payment-hash"
+
+    def start(self, store):
+        self.assertIsNone(self.tx)
+        self.tx = "tx"
+        return record(tx_id=self.tx)
+
+    def finish(self, store, request):
+        self.assertEqual(self.tx, getattr(request, "tx-id"))
+        self.tx = None
+        return record(ok=self.commit_ok)
+
     def storage_get(self, store, request):
-        self.assertEqual(request.table, "sources")
-        self.assertEqual(request.id, "wallet-1")
-        return record(data_json=json.dumps(self.source) if self.source else None)
+        self.assertEqual(getattr(request, "tx-id"), self.tx)
+        if request.table == "claims":
+            item = self.claims.get(request.id)
+        elif request.table == "splits":
+            item = next((s for s in self.splits if s["id"] == request.id), None)
+        else:
+            self.assertEqual(request.table, "sources")
+            self.assertEqual(request.id, "wallet-1")
+            item = self.source
+        return record(data_json=json.dumps(item) if item else None)
 
     def storage_get_paginated(self, store, request):
-        self.assertEqual(request.table, "targets")
-        return record(
-            rows_json=json.dumps(self.targets, ensure_ascii=False),
-            total=len(self.targets),
-        )
+        self.assertEqual(getattr(request, "tx-id"), self.tx)
+        if request.table == "targets":
+            rows = self.targets
+        else:
+            self.assertEqual(request.table, "splits")
+            filters = json.loads(getattr(request, "filters-json"))
+            rows = [
+                s for s in self.splits if all(s.get(k) == v for k, v in filters.items())
+            ]
+        return record(rows_json=json.dumps(rows, ensure_ascii=False), total=len(rows))
 
     def storage_set(self, store, request):
+        self.assertEqual(getattr(request, "tx-id"), self.tx)
+        row = json.loads(getattr(request, "data-json"))
         if request.table == "sources":
-            self.source = json.loads(getattr(request, "data-json"))
-            return record(ok=True)
-        self.assertEqual(request.table, "splits")
-        self.calls.append("save")
-        self.splits.append(json.loads(getattr(request, "data-json")))
+            self.source = row
+        elif request.table == "claims":
+            self.assertEqual(self.tx, "tx")
+            self.assertEqual(list(row), ["id"])
+            self.assertNotIn(row["id"], self.claims)
+            self.claims[row["id"]] = row
+        elif request.table == "targets":
+            self.targets.append(row)
+        else:
+            self.assertEqual(request.table, "splits")
+            if row["status"] == "unsent":
+                self.assertEqual(self.tx, "tx")
+                self.assertFalse(self.payments)
+            else:
+                self.assertIsNone(self.tx)
+                self.calls.append("reserve" if row["status"] == "reserved" else "save")
+            self.splits = [s for s in self.splits if s["id"] != row["id"]]
+            self.splits.append(row)
         return record(ok=True)
+
+    def refresh(self, store, request):
+        self.assertEqual(getattr(request, "wallet-id"), "wallet-1")
+        return record(
+            checking_id="checking-id",
+            payment_hash=self.refresh_hash,
+            status="success",
+            amount_msat=300000,
+            pending=False,
+            success=True,
+        )
+
+    def invoice(self, store, request):
+        self.assertIsNone(self.tx)
+        split = next(s for s in self.splits if s["id"] == getattr(request, "source-id"))
+        self.assertEqual(split["recipient_wallet"], "wallet-2")
+        self.assertEqual(split["status"], "reserved")
+        self.assertEqual(request.amount, 500)
+        return record(payment_hash="internal", payment_request="ln-test")
+
+    def pay_invoice(self, store, request):
+        self.assertEqual(getattr(request, "payment-request"), "ln-test")
+        self.assertEqual(getattr(request, "max-sat"), 500)
+        self.payments.append(("wallet-2", 500))
+        return record(
+            ok=True,
+            error=None,
+            checking_id="checking-id",
+            payment_hash="internal",
+            status="success",
+            amount_msat=500000,
+            fee_msat=0,
+            pending=False,
+            success=True,
+        )
 
     def pay_lnurl(self, store, request):
         self.assertEqual(getattr(request, "wallet-id"), "wallet-1")
+        self.assertIsNone(self.tx)
+        self.assertTrue(self.claims)
+        self.assertEqual(self.splits[-1]["status"], "reserved")
+        if self.dispatch_error:
+            raise RuntimeError("Simulated lost payment response")
         outcome = self.outcomes[len(self.payments)]
         self.calls.append("pay")
         self.payments.append((request.lnurl, request.amount))
@@ -114,12 +197,29 @@ class PaymentNotificationsTest(unittest.TestCase):
         with linker.root() as root:
             with root.add_instance("lnbits:extension/host") as host:
                 for name, handler in {
+                    "storage-start-transaction": self.start,
+                    "storage-commit-transaction": self.finish,
+                    "storage-rollback-transaction": self.finish,
+                    "refresh-payment": self.refresh,
+                    "create-invoice-public": self.invoice,
+                    "pay-invoice": self.pay_invoice,
                     "storage-get": self.storage_get,
                     "storage-set": self.storage_set,
                     "storage-get-paginated": self.storage_get_paginated,
                     "storage-delete": lambda store, request: record(ok=True),
                     "pay-lnurl": self.pay_lnurl,
-                    "list-user-wallets": lambda store: record(wallets=[]),
+                    "list-user-wallets": lambda store: record(
+                        wallets=[
+                            record(
+                                id=w,
+                                name=w,
+                                currency=None,
+                                wallet_type="lightning",
+                                receiving_ready=True,
+                            )
+                            for w in ["wallet-1", "wallet-2"]
+                        ]
+                    ),
                     "random-id": lambda store, request: record(
                         id=f"split-{len(self.splits)}"
                     ),
@@ -138,6 +238,8 @@ class PaymentNotificationsTest(unittest.TestCase):
         event = {
             "walletId": "wallet-1",
             "paymentHash": "incoming-hash",
+            "status": "success",
+            "pending": False,
             "amountMsat": 1000000,
         }
         event.update(event_fields)
@@ -154,7 +256,9 @@ class PaymentNotificationsTest(unittest.TestCase):
                     self.assertEqual(
                         [kind for kind, _ in self.notifications], list(selected)
                     )
-                    self.assertEqual(self.calls, ["pay", "save"] * 3 + list(selected))
+                    self.assertEqual(
+                        self.calls, ["reserve", "pay", "save"] * 3 + list(selected)
+                    )
                     self.assertEqual(len(self.payments), 3)
                     self.assertEqual(
                         result,
@@ -194,7 +298,7 @@ class PaymentNotificationsTest(unittest.TestCase):
                     loaded["data"]["source"]["notification_channels"], channels
                 )
                 self.notifications = []
-                self.invoke()
+                self.invoke(paymentHash=f"hash-{len(channels)}")
                 self.assertEqual([kind for kind, _ in self.notifications], channels)
 
     def test_saving_without_notification_channels_defaults_to_none(self):
@@ -222,7 +326,9 @@ class PaymentNotificationsTest(unittest.TestCase):
         self.assertEqual(
             self.notifications, [("nostr", message), ("telegram", message)]
         )
-        self.assertEqual(self.calls, ["pay", "save"] * 3 + ["nostr", "telegram"])
+        self.assertEqual(
+            self.calls, ["reserve", "pay", "save"] * 3 + ["nostr", "telegram"]
+        )
         self.assertEqual(
             self.payments,
             [
@@ -334,6 +440,105 @@ class PaymentNotificationsTest(unittest.TestCase):
         self.assertEqual(
             [channel for channel, _ in self.notifications], ["nostr", "telegram"]
         )
+
+    def test_claim_survives_repeat_payment_and_changed_targets(self):
+        self.invoke()
+        self.targets[0]["id"] = "new"
+        self.assertIn("skipped", self.invoke()["data"])
+        self.assertEqual(len(self.payments), 3)
+        self.assertEqual(len(self.notifications), 2)
+
+    def test_legacy_receipt_prevents_replay(self):
+        self.splits.append(
+            {"source_payment_hash": "incoming-hash", "source_wallet_id": "wallet-1"}
+        )
+        self.assertIn("skipped", self.invoke()["data"])
+        self.assertEqual(self.payments, [])
+
+    def test_failed_claim_commit_blocks_payment(self):
+        self.commit_ok = False
+        self.assertFalse(self.invoke()["ok"])
+        self.assertEqual(self.payments, [])
+
+    def test_lost_payment_response_never_retries(self):
+        self.dispatch_error = True
+        with self.assertRaisesRegex(RuntimeError, "Simulated lost payment response"):
+            self.invoke()
+        self.dispatch_error = False
+        self.assertIn("skipped", self.invoke()["data"])
+        self.assertEqual(len(self.splits), 3)
+        self.assertEqual(
+            {s["destination"]: (s["status"], s["amount_sat"]) for s in self.splits},
+            {
+                "alice@example.com": ("reserved", 500),
+                "bob@example.com": ("unsent", 300),
+                "charlie@example.com": ("unsent", 200),
+            },
+        )
+        self.assertEqual(self.payments, [])
+
+    def test_reject_invalid_limits_and_sources(self):
+        for invalid in [
+            {"walletId": "foreign"},
+            {"maxAmount": -1},
+            {"maxAmount": "invalid"},
+            {"feeReserveSat": 1.1},
+            {"targets": self.targets * 7},
+            {"targets": [{"lnurl": "a@example.com", "percent": 1.234}]},
+        ]:
+            data = {"walletId": "wallet-1", **invalid}
+            self.assertFalse(self.call_export("save-source", data)["ok"])
+
+    def test_unknown_result_is_not_a_definitive_failure(self):
+        self.outcomes[0] = None
+        self.invoke()
+        self.assertEqual(self.splits[0]["status"], "unconfirmed")
+        self.assertIn("skipped", self.invoke()["data"])
+        self.assertEqual(len(self.payments), 3)
+
+    def test_not_final_and_recipient_events_ignored(self):
+        for event in [
+            {"pending": True},
+            {"paymentHash": ""},
+            {"status": "failed"},
+            {"extra": {"background_payment": True}},
+            {"extension": "paysplit"},
+        ]:
+            self.assertIn("skipped", self.invoke(**event)["data"])
+        self.assertEqual(self.payments, [])
+
+    def test_reconcile_requires_exact_identity_and_no_spending(self):
+        self.invoke()
+        req = {"splitId": self.splits[1]["id"]}
+        self.refresh_hash = "wrong"
+        self.assertFalse(self.call_export("refresh-split", req)["ok"])
+        self.refresh_hash = "payment-hash"
+        self.assertEqual(
+            self.call_export("refresh-split", req)["data"]["status"], "success"
+        )
+        self.assertFalse(self.call_export("refresh-split", req)["ok"])
+        self.assertEqual(len(self.payments), 3)
+
+    def test_configured_fee_reserve_external_only(self):
+        self.source["fee_reserve_sat"] = 5
+        self.targets[0]["lnurl"] = "wallet:wallet-2"
+        self.invoke()
+        self.assertEqual(
+            self.payments,
+            [("wallet-2", 500), ("bob@example.com", 295), ("charlie@example.com", 195)],
+        )
+
+    def test_only_owned_non_source_wallets(self):
+        self.targets = []
+        for wallet in ("wallet-1", "unknown", "wallet-2"):
+            result = self.call_export(
+                "save-source",
+                {
+                    "walletId": "wallet-1",
+                    "targets": [{"lnurl": "wallet:" + wallet, "percent": 10}],
+                },
+            )
+            self.assertEqual(result["ok"], wallet == "wallet-2")
 
     def test_configuration_requests_notification_permission(self):
         config = json.loads((ROOT / "config.json").read_text())

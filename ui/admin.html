@@ -21,7 +21,7 @@
         />
         <div>
           <h1>PaySplit</h1>
-          <p>Split incoming wallet payments to LNURL-pay targets.</p>
+          <p>Split incoming payments between your wallets and LNURL-pay recipients.</p>
         </div>
       </header>
 
@@ -52,7 +52,13 @@
               placeholder="Optional sats limit"
             />
           </label>
+          <label class="paysplit-field">
+            <span>Reserve per external transfer (sats)</span>
+            <input id="feeReserve" type="number" min="0" step="1" value="0" />
+          </label>
         </div>
+        <p>Each external share is reduced by the reserve. Shares at or below it are skipped.
+          Actual routing fees vary. Wallet transfers use the full share.</p>
 
         <label class="paysplit-toggle">
           <input id="enabledInput" type="checkbox" checked />
@@ -109,7 +115,7 @@
             <thead>
               <tr>
                 <th>Alias</th>
-                <th>Lightning Address or LNURL</th>
+                <th>Wallet, Lightning Address or LNURL</th>
                 <th class="paysplit-percent-col">Percent</th>
                 <th class="paysplit-action-col"></th>
               </tr>
@@ -119,6 +125,12 @@
         </div>
       </section>
 
+      <datalist id="recipients"></datalist>
+      <dialog id="deleteDialog">
+        <p>Delete this wallet's split rules? Transfer records are retained.</p>
+        <button type="button" value="cancel">Cancel</button>
+        <button type="button" value="delete">Delete config</button>
+      </dialog>
       <section class="paysplit-actions">
         <button id="deleteButton" class="paysplit-button danger" type="button">
           <span class="material-icons">delete</span>
@@ -130,6 +142,11 @@
         </button>
       </section>
 
+      <section class="paysplit-card">
+        <h2>Recent transfers</h2>
+        <p>Unsent shares have not been dispatched. Check reserved and unconfirmed shares against wallet history. Checking a payment never resends funds.</p>
+        <div id="recent" aria-live="polite"></div>
+      </section>
       <section id="statusBox" class="paysplit-status" hidden></section>
     </main>
 

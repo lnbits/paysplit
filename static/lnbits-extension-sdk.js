@@ -26,6 +26,12 @@
         return request(`${baseUrl}/sources/${encodeURIComponent(walletId)}`)
       },
 
+      refreshSplit(id) {
+        return request(`${baseUrl}/splits/${encodeURIComponent(id)}/refresh`, {
+          method: 'POST', body: {}
+        })
+      },
+
       saveSource(payload) {
         return request(`${baseUrl}/sources`, {
           method: 'POST',
@@ -64,7 +70,7 @@
     })
       .then(unwrapRuntimeResponse)
       .catch(error => {
-        logFailure('API request failed.', {method, path, body, error})
+        logFailure('API request failed.')
         throw error
       })
   }
@@ -72,7 +78,7 @@
   function bridgeRequest(message) {
     if (window.parent === window) {
       const error = new Error('LNbits extension bridge is not available.')
-      logFailure('Bridge unavailable.', {message, error})
+      logFailure('Bridge unavailable.')
       return Promise.reject(error)
     }
 
@@ -80,7 +86,7 @@
       .then(port => bridgePortRequest(port, message))
       .catch(error => {
         if (message.action !== 'api') {
-          logFailure('Bridge request failed.', {message, error})
+          logFailure('Bridge request failed.')
         }
         throw error
       })
@@ -103,7 +109,7 @@
         channel.port1.removeEventListener('message', onMessage)
         channel.port1.close()
         const error = new Error('LNbits extension bridge timed out.')
-        logFailure('Bridge connection timed out.', {id, error})
+        logFailure('Bridge connection timed out.')
         reject(error)
       }, 30000)
 
@@ -144,7 +150,7 @@
       const timeout = window.setTimeout(() => {
         port.removeEventListener('message', onMessage)
         const error = new Error('LNbits extension bridge timed out.')
-        logFailure('Bridge request timed out.', {id, message, error})
+        logFailure('Bridge request timed out.')
         reject(error)
       }, 30000)
 
@@ -164,7 +170,7 @@
         port.removeEventListener('message', onMessage)
         if (response.ok === false) {
           const error = new Error(response.error || 'Extension call failed.')
-          logFailure('Bridge response failed.', {id, message, response, error})
+          logFailure('Bridge response failed.')
           reject(error)
           return
         }
@@ -203,9 +209,9 @@
     )
   }
 
-  function logFailure(message, details = {}) {
+  function logFailure(message) {
     if (!window.console || typeof window.console.error !== 'function') return
-    window.console.error(LOG_PREFIX, message, details)
+    window.console.error(LOG_PREFIX, message)
   }
 
   function errorMessage(value) {

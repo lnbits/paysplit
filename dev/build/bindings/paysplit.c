@@ -5,17 +5,35 @@
 
 // Imported Functions from `lnbits:extension/host`
 
+__attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-start-transaction")))
+extern void __wasm_import_lnbits_extension_host_storage_start_transaction(uint8_t *);
+
+__attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-commit-transaction")))
+extern int32_t __wasm_import_lnbits_extension_host_storage_commit_transaction(uint8_t *, size_t);
+
+__attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-rollback-transaction")))
+extern int32_t __wasm_import_lnbits_extension_host_storage_rollback_transaction(uint8_t *, size_t);
+
+__attribute__((__import_module__("lnbits:extension/host"), __import_name__("create-invoice-public")))
+extern void __wasm_import_lnbits_extension_host_create_invoice_public(uint8_t *, size_t, double, uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, uint8_t *);
+
+__attribute__((__import_module__("lnbits:extension/host"), __import_name__("pay-invoice")))
+extern void __wasm_import_lnbits_extension_host_pay_invoice(uint8_t *, size_t, uint8_t *, size_t, int32_t, int64_t, uint8_t *, size_t, uint8_t *, size_t, uint8_t *);
+
+__attribute__((__import_module__("lnbits:extension/host"), __import_name__("refresh-payment")))
+extern void __wasm_import_lnbits_extension_host_refresh_payment(uint8_t *, size_t, uint8_t *, size_t, uint8_t *);
+
 __attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-get")))
-extern void __wasm_import_lnbits_extension_host_storage_get(uint8_t *, size_t, uint8_t *, size_t, uint8_t *);
+extern void __wasm_import_lnbits_extension_host_storage_get(uint8_t *, size_t, uint8_t *, size_t, int32_t, uint8_t *, size_t, uint8_t *);
 
 __attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-set")))
-extern int32_t __wasm_import_lnbits_extension_host_storage_set(uint8_t *, size_t, uint8_t *, size_t);
+extern int32_t __wasm_import_lnbits_extension_host_storage_set(uint8_t *, size_t, uint8_t *, size_t, int32_t, uint8_t *, size_t);
 
 __attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-get-paginated")))
-extern void __wasm_import_lnbits_extension_host_storage_get_paginated(uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, int32_t, int32_t, int32_t, uint8_t *);
+extern void __wasm_import_lnbits_extension_host_storage_get_paginated(uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, uint8_t *, size_t, int32_t, int32_t, int32_t, int32_t, uint8_t *, size_t, uint8_t *);
 
 __attribute__((__import_module__("lnbits:extension/host"), __import_name__("storage-delete")))
-extern int32_t __wasm_import_lnbits_extension_host_storage_delete(uint8_t *, size_t, uint8_t *, size_t);
+extern int32_t __wasm_import_lnbits_extension_host_storage_delete(uint8_t *, size_t, uint8_t *, size_t, int32_t, uint8_t *, size_t);
 
 __attribute__((__import_module__("lnbits:extension/host"), __import_name__("pay-lnurl")))
 extern void __wasm_import_lnbits_extension_host_pay_lnurl(uint8_t *, size_t, uint8_t *, size_t, double, uint8_t *, size_t, int32_t, uint8_t *, size_t, uint8_t *, size_t, int32_t, int64_t, uint8_t *, size_t, uint8_t *);
@@ -65,6 +83,13 @@ void __wasm_export_exports_paysplit_delete_source_post_return(uint8_t * arg0) {
   }
 }
 
+__attribute__((__weak__, __export_name__("cabi_post_refresh-split")))
+void __wasm_export_exports_paysplit_refresh_split_post_return(uint8_t * arg0) {
+  if ((*((size_t*) (arg0 + sizeof(void*)))) > 0) {
+    free(*((uint8_t **) (arg0 + 0)));
+  }
+}
+
 __attribute__((__weak__, __export_name__("cabi_post_record-payment")))
 void __wasm_export_exports_paysplit_record_payment_post_return(uint8_t * arg0) {
   if ((*((size_t*) (arg0 + sizeof(void*)))) > 0) {
@@ -88,15 +113,16 @@ static uint8_t RET_AREA[(2*sizeof(void*))];
 
 // Helper Functions
 
-void lnbits_extension_host_storage_get_request_free(lnbits_extension_host_storage_get_request_t *ptr) {
-  paysplit_string_free(&ptr->table);
-  paysplit_string_free(&ptr->id);
-}
-
 void paysplit_option_string_free(paysplit_option_string_t *ptr) {
   if (ptr->is_some) {
     paysplit_string_free(&ptr->val);
   }
+}
+
+void lnbits_extension_host_storage_get_request_free(lnbits_extension_host_storage_get_request_t *ptr) {
+  paysplit_string_free(&ptr->table);
+  paysplit_string_free(&ptr->id);
+  paysplit_option_string_free(&ptr->tx_id);
 }
 
 void lnbits_extension_host_storage_get_response_free(lnbits_extension_host_storage_get_response_t *ptr) {
@@ -106,6 +132,7 @@ void lnbits_extension_host_storage_get_response_free(lnbits_extension_host_stora
 void lnbits_extension_host_storage_set_request_free(lnbits_extension_host_storage_set_request_t *ptr) {
   paysplit_string_free(&ptr->table);
   paysplit_string_free(&ptr->data_json);
+  paysplit_option_string_free(&ptr->tx_id);
 }
 
 void paysplit_list_string_free(paysplit_list_string_t *ptr) {
@@ -125,6 +152,7 @@ void lnbits_extension_host_storage_paginated_request_free(lnbits_extension_host_
   paysplit_string_free(&ptr->search);
   paysplit_list_string_free(&ptr->search_fields);
   paysplit_string_free(&ptr->sort_by);
+  paysplit_option_string_free(&ptr->tx_id);
 }
 
 void lnbits_extension_host_storage_paginated_response_free(lnbits_extension_host_storage_paginated_response_t *ptr) {
@@ -134,6 +162,7 @@ void lnbits_extension_host_storage_paginated_response_free(lnbits_extension_host
 void lnbits_extension_host_storage_delete_request_free(lnbits_extension_host_storage_delete_request_t *ptr) {
   paysplit_string_free(&ptr->table);
   paysplit_string_free(&ptr->id);
+  paysplit_option_string_free(&ptr->tx_id);
 }
 
 void paysplit_option_u64_free(paysplit_option_u64_t *ptr) {
@@ -178,6 +207,7 @@ void lnbits_extension_host_user_wallet_summary_free(lnbits_extension_host_user_w
   paysplit_string_free(&ptr->id);
   paysplit_string_free(&ptr->name);
   paysplit_option_string_free(&ptr->currency);
+  paysplit_string_free(&ptr->wallet_type);
 }
 
 void lnbits_extension_host_list_user_wallet_summary_free(lnbits_extension_host_list_user_wallet_summary_t *ptr) {
@@ -213,6 +243,41 @@ void lnbits_extension_host_send_user_notification_request_free(lnbits_extension_
   paysplit_string_free(&ptr->message);
 }
 
+void lnbits_extension_host_transaction_free(lnbits_extension_host_transaction_t *ptr) {
+  paysplit_string_free(&ptr->tx_id);
+}
+
+void lnbits_extension_host_create_invoice_public_request_free(lnbits_extension_host_create_invoice_public_request_t *ptr) {
+  paysplit_string_free(&ptr->source_id);
+  paysplit_string_free(&ptr->currency);
+  paysplit_string_free(&ptr->memo);
+  paysplit_list_tuple2_string_string_free(&ptr->extra);
+}
+
+void lnbits_extension_host_invoice_free(lnbits_extension_host_invoice_t *ptr) {
+  paysplit_string_free(&ptr->payment_hash);
+  paysplit_string_free(&ptr->payment_request);
+}
+
+void lnbits_extension_host_pay_invoice_request_free(lnbits_extension_host_pay_invoice_request_t *ptr) {
+  paysplit_string_free(&ptr->wallet_id);
+  paysplit_string_free(&ptr->payment_request);
+  paysplit_option_u64_free(&ptr->max_sat);
+  paysplit_string_free(&ptr->description);
+  paysplit_list_tuple2_string_string_free(&ptr->extra);
+}
+
+void lnbits_extension_host_refresh_request_free(lnbits_extension_host_refresh_request_t *ptr) {
+  paysplit_string_free(&ptr->wallet_id);
+  paysplit_string_free(&ptr->checking_id);
+}
+
+void lnbits_extension_host_refresh_response_free(lnbits_extension_host_refresh_response_t *ptr) {
+  paysplit_string_free(&ptr->checking_id);
+  paysplit_string_free(&ptr->payment_hash);
+  paysplit_string_free(&ptr->status);
+}
+
 void paysplit_string_set(paysplit_string_t *ret, const char*s) {
   ret->ptr = (uint8_t*) s;
   ret->len = strlen(s);
@@ -240,40 +305,205 @@ void paysplit_string_free(paysplit_string_t *ret) {
 
 // Component Adapters
 
-void lnbits_extension_host_storage_get(lnbits_extension_host_storage_get_request_t *request, lnbits_extension_host_storage_get_response_t *ret) {
+void lnbits_extension_host_storage_start_transaction(lnbits_extension_host_transaction_t *ret) {
   __attribute__((__aligned__(sizeof(void*))))
-  uint8_t ret_area[(3*sizeof(void*))];
+  uint8_t ret_area[(2*sizeof(void*))];
   uint8_t *ptr = (uint8_t *) &ret_area;
-  __wasm_import_lnbits_extension_host_storage_get((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).id).ptr, ((*request).id).len, ptr);
-  paysplit_option_string_t option;
-  switch ((int32_t) *((uint8_t*) (ptr + 0))) {
+  __wasm_import_lnbits_extension_host_storage_start_transaction(ptr);
+  *ret = (lnbits_extension_host_transaction_t) {
+    (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + 0))), (*((size_t*) (ptr + sizeof(void*)))) },
+  };
+}
+
+void lnbits_extension_host_storage_commit_transaction(lnbits_extension_host_transaction_t *request, lnbits_extension_host_outcome_t *ret) {
+  int32_t ret0 = __wasm_import_lnbits_extension_host_storage_commit_transaction((uint8_t *) ((*request).tx_id).ptr, ((*request).tx_id).len);
+  *ret = (lnbits_extension_host_outcome_t) {
+    (bool) ret0,
+  };
+}
+
+void lnbits_extension_host_storage_rollback_transaction(lnbits_extension_host_transaction_t *request, lnbits_extension_host_outcome_t *ret) {
+  int32_t ret0 = __wasm_import_lnbits_extension_host_storage_rollback_transaction((uint8_t *) ((*request).tx_id).ptr, ((*request).tx_id).len);
+  *ret = (lnbits_extension_host_outcome_t) {
+    (bool) ret0,
+  };
+}
+
+void lnbits_extension_host_create_invoice_public(lnbits_extension_host_create_invoice_public_request_t *request, lnbits_extension_host_invoice_t *ret) {
+  __attribute__((__aligned__(sizeof(void*))))
+  uint8_t ret_area[(4*sizeof(void*))];
+  uint8_t *ptr = (uint8_t *) &ret_area;
+  __wasm_import_lnbits_extension_host_create_invoice_public((uint8_t *) ((*request).source_id).ptr, ((*request).source_id).len, (*request).amount, (uint8_t *) ((*request).currency).ptr, ((*request).currency).len, (uint8_t *) ((*request).memo).ptr, ((*request).memo).len, (uint8_t *) ((*request).extra).ptr, ((*request).extra).len, ptr);
+  *ret = (lnbits_extension_host_invoice_t) {
+    (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + 0))), (*((size_t*) (ptr + sizeof(void*)))) },
+    (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (2*sizeof(void*))))), (*((size_t*) (ptr + (3*sizeof(void*))))) },
+  };
+}
+
+void lnbits_extension_host_pay_invoice(lnbits_extension_host_pay_invoice_request_t *request, lnbits_extension_host_pay_invoice_response_t *ret) {
+  __attribute__((__aligned__(8)))
+  uint8_t ret_area[(32+12*sizeof(void*))];
+  int32_t option;
+  int64_t option1;
+  if (((*request).max_sat).is_some) {
+    const uint64_t *payload0 = &((*request).max_sat).val;
+    option = 1;
+    option1 = (int64_t) (*payload0);
+  } else {
+    option = 0;
+    option1 = 0;
+  }
+  uint8_t *ptr = (uint8_t *) &ret_area;
+  __wasm_import_lnbits_extension_host_pay_invoice((uint8_t *) ((*request).wallet_id).ptr, ((*request).wallet_id).len, (uint8_t *) ((*request).payment_request).ptr, ((*request).payment_request).len, option, option1, (uint8_t *) ((*request).description).ptr, ((*request).description).len, (uint8_t *) ((*request).extra).ptr, ((*request).extra).len, ptr);
+  paysplit_option_string_t option2;
+  switch ((int32_t) *((uint8_t*) (ptr + sizeof(void*)))) {
     case 0: {
-      option.is_some = false;
+      option2.is_some = false;
       break;
     }
     case 1: {
-      option.is_some = true;
-      option.val = (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + sizeof(void*)))), (*((size_t*) (ptr + (2*sizeof(void*))))) };
+      option2.is_some = true;
+      option2.val = (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (2*sizeof(void*))))), (*((size_t*) (ptr + (3*sizeof(void*))))) };
+      break;
+    }
+  }
+  paysplit_option_string_t option3;
+  switch ((int32_t) *((uint8_t*) (ptr + (4*sizeof(void*))))) {
+    case 0: {
+      option3.is_some = false;
+      break;
+    }
+    case 1: {
+      option3.is_some = true;
+      option3.val = (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (5*sizeof(void*))))), (*((size_t*) (ptr + (6*sizeof(void*))))) };
+      break;
+    }
+  }
+  paysplit_option_string_t option4;
+  switch ((int32_t) *((uint8_t*) (ptr + (7*sizeof(void*))))) {
+    case 0: {
+      option4.is_some = false;
+      break;
+    }
+    case 1: {
+      option4.is_some = true;
+      option4.val = (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (8*sizeof(void*))))), (*((size_t*) (ptr + (9*sizeof(void*))))) };
+      break;
+    }
+  }
+  paysplit_option_string_t option5;
+  switch ((int32_t) *((uint8_t*) (ptr + (10*sizeof(void*))))) {
+    case 0: {
+      option5.is_some = false;
+      break;
+    }
+    case 1: {
+      option5.is_some = true;
+      option5.val = (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (11*sizeof(void*))))), (*((size_t*) (ptr + (12*sizeof(void*))))) };
+      break;
+    }
+  }
+  *ret = (lnbits_extension_host_pay_invoice_response_t) {
+    (bool) (int32_t) *((uint8_t*) (ptr + 0)),
+    (paysplit_option_string_t) option2,
+    (paysplit_option_string_t) option3,
+    (paysplit_option_string_t) option4,
+    (paysplit_option_string_t) option5,
+    (uint64_t) (uint64_t) (*((int64_t*) (ptr + (8+12*sizeof(void*))))),
+    (uint64_t) (uint64_t) (*((int64_t*) (ptr + (16+12*sizeof(void*))))),
+    (bool) (int32_t) *((uint8_t*) (ptr + (24+12*sizeof(void*)))),
+    (bool) (int32_t) *((uint8_t*) (ptr + (25+12*sizeof(void*)))),
+  };
+}
+
+void lnbits_extension_host_refresh_payment(lnbits_extension_host_refresh_request_t *request, lnbits_extension_host_refresh_response_t *ret) {
+  __attribute__((__aligned__(8)))
+  uint8_t ret_area[(16+6*sizeof(void*))];
+  uint8_t *ptr = (uint8_t *) &ret_area;
+  __wasm_import_lnbits_extension_host_refresh_payment((uint8_t *) ((*request).wallet_id).ptr, ((*request).wallet_id).len, (uint8_t *) ((*request).checking_id).ptr, ((*request).checking_id).len, ptr);
+  *ret = (lnbits_extension_host_refresh_response_t) {
+    (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + 0))), (*((size_t*) (ptr + sizeof(void*)))) },
+    (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (2*sizeof(void*))))), (*((size_t*) (ptr + (3*sizeof(void*))))) },
+    (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + (4*sizeof(void*))))), (*((size_t*) (ptr + (5*sizeof(void*))))) },
+    (uint64_t) (uint64_t) (*((int64_t*) (ptr + (6*sizeof(void*))))),
+    (bool) (int32_t) *((uint8_t*) (ptr + (8+6*sizeof(void*)))),
+    (bool) (int32_t) *((uint8_t*) (ptr + (9+6*sizeof(void*)))),
+  };
+}
+
+void lnbits_extension_host_storage_get(lnbits_extension_host_storage_get_request_t *request, lnbits_extension_host_storage_get_response_t *ret) {
+  __attribute__((__aligned__(sizeof(void*))))
+  uint8_t ret_area[(3*sizeof(void*))];
+  int32_t option;
+  uint8_t * option1;
+  size_t option2;
+  if (((*request).tx_id).is_some) {
+    const paysplit_string_t *payload0 = &((*request).tx_id).val;
+    option = 1;
+    option1 = (uint8_t *) (*payload0).ptr;
+    option2 = (*payload0).len;
+  } else {
+    option = 0;
+    option1 = 0;
+    option2 = 0;
+  }
+  uint8_t *ptr = (uint8_t *) &ret_area;
+  __wasm_import_lnbits_extension_host_storage_get((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).id).ptr, ((*request).id).len, option, option1, option2, ptr);
+  paysplit_option_string_t option3;
+  switch ((int32_t) *((uint8_t*) (ptr + 0))) {
+    case 0: {
+      option3.is_some = false;
+      break;
+    }
+    case 1: {
+      option3.is_some = true;
+      option3.val = (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + sizeof(void*)))), (*((size_t*) (ptr + (2*sizeof(void*))))) };
       break;
     }
   }
   *ret = (lnbits_extension_host_storage_get_response_t) {
-    (paysplit_option_string_t) option,
+    (paysplit_option_string_t) option3,
   };
 }
 
 void lnbits_extension_host_storage_set(lnbits_extension_host_storage_set_request_t *request, lnbits_extension_host_storage_set_response_t *ret) {
-  int32_t ret0 = __wasm_import_lnbits_extension_host_storage_set((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).data_json).ptr, ((*request).data_json).len);
+  int32_t option;
+  uint8_t * option1;
+  size_t option2;
+  if (((*request).tx_id).is_some) {
+    const paysplit_string_t *payload0 = &((*request).tx_id).val;
+    option = 1;
+    option1 = (uint8_t *) (*payload0).ptr;
+    option2 = (*payload0).len;
+  } else {
+    option = 0;
+    option1 = 0;
+    option2 = 0;
+  }
+  int32_t ret3 = __wasm_import_lnbits_extension_host_storage_set((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).data_json).ptr, ((*request).data_json).len, option, option1, option2);
   *ret = (lnbits_extension_host_storage_set_response_t) {
-    (bool) ret0,
+    (bool) ret3,
   };
 }
 
 void lnbits_extension_host_storage_get_paginated(lnbits_extension_host_storage_paginated_request_t *request, lnbits_extension_host_storage_paginated_response_t *ret) {
   __attribute__((__aligned__(8)))
   uint8_t ret_area[(8+2*sizeof(void*))];
+  int32_t option;
+  uint8_t * option1;
+  size_t option2;
+  if (((*request).tx_id).is_some) {
+    const paysplit_string_t *payload0 = &((*request).tx_id).val;
+    option = 1;
+    option1 = (uint8_t *) (*payload0).ptr;
+    option2 = (*payload0).len;
+  } else {
+    option = 0;
+    option1 = 0;
+    option2 = 0;
+  }
   uint8_t *ptr = (uint8_t *) &ret_area;
-  __wasm_import_lnbits_extension_host_storage_get_paginated((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).filters_json).ptr, ((*request).filters_json).len, (uint8_t *) ((*request).search).ptr, ((*request).search).len, (uint8_t *) ((*request).search_fields).ptr, ((*request).search_fields).len, (uint8_t *) ((*request).sort_by).ptr, ((*request).sort_by).len, (*request).descending, (int32_t) ((*request).limit), (int32_t) ((*request).offset), ptr);
+  __wasm_import_lnbits_extension_host_storage_get_paginated((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).filters_json).ptr, ((*request).filters_json).len, (uint8_t *) ((*request).search).ptr, ((*request).search).len, (uint8_t *) ((*request).search_fields).ptr, ((*request).search_fields).len, (uint8_t *) ((*request).sort_by).ptr, ((*request).sort_by).len, (*request).descending, (int32_t) ((*request).limit), (int32_t) ((*request).offset), option, option1, option2, ptr);
   *ret = (lnbits_extension_host_storage_paginated_response_t) {
     (paysplit_string_t) (paysplit_string_t) { (uint8_t*)(*((uint8_t **) (ptr + 0))), (*((size_t*) (ptr + sizeof(void*)))) },
     (uint64_t) (uint64_t) (*((int64_t*) (ptr + (2*sizeof(void*))))),
@@ -281,9 +511,22 @@ void lnbits_extension_host_storage_get_paginated(lnbits_extension_host_storage_p
 }
 
 void lnbits_extension_host_storage_delete(lnbits_extension_host_storage_delete_request_t *request, lnbits_extension_host_storage_delete_response_t *ret) {
-  int32_t ret0 = __wasm_import_lnbits_extension_host_storage_delete((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).id).ptr, ((*request).id).len);
+  int32_t option;
+  uint8_t * option1;
+  size_t option2;
+  if (((*request).tx_id).is_some) {
+    const paysplit_string_t *payload0 = &((*request).tx_id).val;
+    option = 1;
+    option1 = (uint8_t *) (*payload0).ptr;
+    option2 = (*payload0).len;
+  } else {
+    option = 0;
+    option1 = 0;
+    option2 = 0;
+  }
+  int32_t ret3 = __wasm_import_lnbits_extension_host_storage_delete((uint8_t *) ((*request).table).ptr, ((*request).table).len, (uint8_t *) ((*request).id).ptr, ((*request).id).len, option, option1, option2);
   *ret = (lnbits_extension_host_storage_delete_response_t) {
-    (bool) ret0,
+    (bool) ret3,
   };
 }
 
@@ -455,6 +698,17 @@ uint8_t * __wasm_export_exports_paysplit_delete_source(uint8_t * arg, size_t arg
   paysplit_string_t arg1 = (paysplit_string_t) { (uint8_t*)(arg), (arg0) };
   paysplit_string_t ret;
   exports_paysplit_delete_source(&arg1, &ret);
+  uint8_t *ptr = (uint8_t *) &RET_AREA;
+  *((size_t*)(ptr + sizeof(void*))) = (ret).len;
+  *((uint8_t **)(ptr + 0)) = (uint8_t *) (ret).ptr;
+  return ptr;
+}
+
+__attribute__((__export_name__("refresh-split")))
+uint8_t * __wasm_export_exports_paysplit_refresh_split(uint8_t * arg, size_t arg0) {
+  paysplit_string_t arg1 = (paysplit_string_t) { (uint8_t*)(arg), (arg0) };
+  paysplit_string_t ret;
+  exports_paysplit_refresh_split(&arg1, &ret);
   uint8_t *ptr = (uint8_t *) &RET_AREA;
   *((size_t*)(ptr + sizeof(void*))) = (ret).len;
   *((uint8_t **)(ptr + 0)) = (uint8_t *) (ret).ptr;
