@@ -2,7 +2,7 @@
   "id": "paysplit",
   "name": "PaySplit",
   "short_description": "Split incoming wallet payments to your own wallets and LNURL-pay targets.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
