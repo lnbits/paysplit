@@ -18,14 +18,14 @@ if ! command -v "$WIT_BINDGEN" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/wit-bin
   WIT_BINDGEN="$HOME/.cargo/bin/wit-bindgen"
 fi
 
+if [ -z "$WASI_SYSROOT" ] && [ -d "$WASI_SDK_PATH/share/wasi-sysroot" ]; then
+  WASI_SYSROOT="$WASI_SDK_PATH/share/wasi-sysroot"
+fi
 if [ -z "$WASI_SYSROOT" ] && command -v brew >/dev/null 2>&1; then
   WASI_SYSROOT="$(brew --prefix wasi-libc 2>/dev/null || true)"
 fi
 if [ -n "$WASI_SYSROOT" ] && [ -d "$WASI_SYSROOT/share/wasi-sysroot" ]; then
   WASI_SYSROOT="$WASI_SYSROOT/share/wasi-sysroot"
-fi
-if [ -z "$WASI_SYSROOT" ] && [ -d "$WASI_SDK_PATH/share/wasi-sysroot" ]; then
-  WASI_SYSROOT="$WASI_SDK_PATH/share/wasi-sysroot"
 fi
 
 mkdir -p "$BINDINGS_DIR" "$ROOT_DIR/wasm"
@@ -38,6 +38,7 @@ mkdir -p "$BINDINGS_DIR" "$ROOT_DIR/wasm"
 "$CC" \
   --target=wasm32-wasip1 \
   ${WASI_SYSROOT:+--sysroot="$WASI_SYSROOT"} \
+  -Wall -Wextra -Werror \
   -O2 \
   -mexec-model=reactor \
   -I "$BINDINGS_DIR" \

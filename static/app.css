@@ -287,7 +287,23 @@ body {
   color: #ffc2bd;
 }
 
+#recent, #resumePrompt {
+  overflow-wrap: anywhere;
+}
+
+#older[hidden] {
+  display: none;
+}
+
 @media (max-width: 760px) {
+  .paysplit-header h1 {
+    font-size: 32px;
+  }
+
+  .paysplit-card h2 {
+    font-size: 24px;
+  }
+
   .paysplit-page {
     padding: 20px 12px 28px;
   }

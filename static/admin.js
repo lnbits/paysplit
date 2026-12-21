@@ -23,7 +23,12 @@
       deleteButton: document.getElementById('deleteButton'),
       recipients: document.getElementById('recipients'),
       feeReserve: document.getElementById('feeReserve'),
+      serviceFee: document.getElementById('serviceFee'),
+      internalFee: document.getElementById('internalFee'),
       recent: document.getElementById('recent'),
+      older: document.getElementById('older'),
+      resumeDialog: document.getElementById('resumeDialog'),
+      resumePrompt: document.getElementById('resumePrompt'),
       deleteDialog: document.getElementById('deleteDialog'),
       enabledInput: document.getElementById('enabledInput'),
       maxAmountInput: document.getElementById('maxAmountInput'),
@@ -60,6 +65,9 @@
     els.deleteDialog.addEventListener('close', () => {
       if (els.deleteDialog.returnValue === 'delete') removeSource()
     })
+    for (const button of els.resumeDialog.querySelectorAll('button')) {
+      button.addEventListener('click', () => els.resumeDialog.close(button.value))
+    }
     els.walletSelect.addEventListener('change', loadSelectedSource)
     els.targetsBody.addEventListener('input', onTargetInput)
     els.targetsBody.addEventListener('click', onTargetClick)
@@ -106,6 +114,7 @@
   async function loadSelectedSource() {
     const walletId = selectedWalletId()
     els.recent.replaceChildren()
+    els.older.hidden = true
     els.recipients.replaceChildren()
     for (const wallet of state.wallets) {
       if (wallet.id === walletId || !wallet.recipient) continue
@@ -133,6 +142,7 @@
       renderRecent(data?.recent || [])
       state.source = data?.source || null
       state.targets = Array.isArray(data?.targets) ? data.targets : []
+      state.savedTargets = state.targets.length
       if (!state.targets.length) {
         state.targets = [emptyTarget()]
       }
@@ -147,24 +157,54 @@
   }
 
   function renderRecent(rows) {
+    const wallet = selectedWalletId()
     els.recent.replaceChildren()
+    els.older.hidden = !rows.length || rows.length % 50 !== 0
+    els.older.onclick = async () => {
+      els.older.disabled = true
+      try {
+        const data = await client.getSource(wallet, rows.length)
+        if (wallet === selectedWalletId()) {
+          renderRecent(rows.concat(data.recent))
+          if (!data.recent.length) els.older.hidden = true
+        }
+      } catch (error) {
+        setStatus(error.message, 'negative')
+      } finally {
+        els.older.disabled = false
+      }
+    }
     for (const row of rows) {
       const item = document.createElement('p')
-      item.textContent = row.amount_sat + ' sats · ' + row.status + ' · ' +
-        (row.destination || row.target_id) + ' · ' +
-        (row.target_payment_hash || row.source_payment_hash) + ' '
-      item.style.overflowWrap = 'anywhere'
-      if (row.status === 'pending' && row.checking_id && row.target_payment_hash) {
+      item.textContent = `${row.amount_sat} sats · ${row.status} · ${row.destination || row.target_id}` +
+        ` · Transfer ${row.id} · Receipt ${row.source_payment_hash}` +
+        (row.target_payment_hash ? ` · Payment ${row.target_payment_hash}` : '') + ' '
+      const check = ['pending', 'reserved', 'unconfirmed'].includes(row.status) &&
+        row.target_payment_hash
+      const cancel = row.status === 'queued'
+      if (check || cancel || row.status === 'unsent') {
         const button = document.createElement('button')
         button.type = 'button'
         button.className = 'paysplit-button'
-        button.textContent = 'Check payment'
+        button.textContent = check ? 'Check payment' : cancel ? 'Cancel queued payment' : 'Resume unsent'
         button.addEventListener('click', async () => {
           button.disabled = true
           try {
-            const result = await client.refreshSplit(row.id)
+            if (!check && !cancel) {
+              els.resumePrompt.textContent = `Send ${row.amount_sat} sats to ${row.destination}? ` +
+                'This uses the original amount and starts a recovery schedule. ' +
+                'Confirm you have not already paid this share manually.'
+              els.resumeDialog.returnValue = 'cancel'
+              els.resumeDialog.showModal()
+              await new Promise(resolve => els.resumeDialog.addEventListener('close', resolve, {once: true}))
+              if (els.resumeDialog.returnValue !== 'resume' || !item.isConnected) return
+            }
+            const result = check ? await client.refreshSplit(row.id) : await client.resumeSplit(row.id, cancel)
             row.status = result.status
-            if (item.isConnected) renderRecent(rows)
+            if (item.isConnected) {
+              setStatus(`Transfer ${row.id} · ${row.status}`, 'info')
+              renderRecent(rows)
+            }
           } catch (error) {
             setStatus(error.message || String(error), 'negative')
           } finally {
@@ -179,6 +219,8 @@
 
   function renderSource() {
     els.feeReserve.value = state.source?.fee_reserve_sat || 0
+    els.serviceFee.value = (state.source?.service_fee_bps || 0) / 100
+    els.internalFee.value = (state.source?.internal_fee_bps || 0) / 100
     els.enabledInput.checked = state.source?.enabled !== false
     els.maxAmountInput.value = state.source?.max_amount || ''
     const channels = state.source?.notification_channels || []
@@ -294,6 +336,7 @@
       const data = await client.saveSource(payload)
       state.source = data?.source || null
       state.targets = Array.isArray(data?.targets) ? data.targets : []
+      state.savedTargets = state.targets.length
       renderSource()
       renderTargets()
       setStatus('PaySplit configuration saved.', 'positive')
@@ -350,6 +393,8 @@
       enabled: Boolean(els.enabledInput.checked),
       maxAmount: Number(els.maxAmountInput.value),
       feeReserveSat: Number(els.feeReserve.value),
+      serviceFeeBps: Math.round(Number(els.serviceFee.value) * 100),
+      internalFeeBps: Math.round(Number(els.internalFee.value) * 100),
       notificationChannels: els.notificationChannels
         .filter(input => input.checked)
         .map(input => input.value),
@@ -366,12 +411,15 @@
     if (!Number.isSafeInteger(payload.feeReserveSat) || payload.feeReserveSat < 0) {
       return 'Use a nonnegative whole-sat fee reserve.'
     }
+    if (!els.serviceFee.validity.valid || !els.internalFee.validity.valid) {
+      return 'Use service percentages from 0 to 100 with at most two decimals.'
+    }
     if (!payload.walletId) return 'Select a source wallet.'
     let total = 0
-    let calls = 0
+    if (payload.targets.length > Math.max(10, state.savedTargets || 0)) {
+      return 'Use up to 10 targets. Invoice preparation and payment each use one wallet call.'
+    }
     for (const target of payload.targets) {
-      calls += target.lnurl.startsWith('wallet:') ? 2 : 1
-      if (calls > 20) return 'Allow up to 20 wallet calls, counting each internal target twice.'
       if (!target.alias) return 'Each target needs an alias.'
       if (!looksLikeLnurlTarget(target.lnurl)) {
         return 'Select a wallet or enter a Lightning address or LNURL-pay target.'

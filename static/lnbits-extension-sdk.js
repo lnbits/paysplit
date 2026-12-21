@@ -22,8 +22,14 @@
         return request(`${baseUrl}/wallets`)
       },
 
-      getSource(walletId) {
-        return request(`${baseUrl}/sources/${encodeURIComponent(walletId)}`)
+      getSource(walletId, offset = 0) {
+        return request(`${baseUrl}/sources/${encodeURIComponent(walletId)}?offset=${offset}`)
+      },
+
+      resumeSplit(id, cancel) {
+        return request(`${baseUrl}/splits/${encodeURIComponent(id)}/resume`, {
+          method: 'POST', body: {cancel}
+        })
       },
 
       refreshSplit(id) {

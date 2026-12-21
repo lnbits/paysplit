@@ -53,6 +53,8 @@
         "id": {"type": "string"},
         "wallet_id": {"type": "string"},
         "wallet_name": {"type": "string"},
+        "service_fee_bps": {"type":"integer","minimum":0,"maximum":10000},
+        "internal_fee_bps": {"type":"integer","minimum":0,"maximum":10000},
         "fee_reserve_sat": {"type":"integer","minimum":0},
         "max_amount": {
           "type": "integer",
@@ -114,7 +116,9 @@
       "properties": {
         "walletId": {"type": "string"},
         "walletName": {"type": "string"},
-        "feeReserveSat": {"type":"integer","minimum":0,"default":0},
+        "serviceFeeBps": {"type":"integer","minimum":0,"maximum":10000,"default":0},
+        "internalFeeBps": {"type":"integer","minimum":0,"maximum":10000,"default":0},
+        "feeReserveSat": {"type":"integer","minimum":0,"default":0,"description":"Optional floor for the external routing reserve."},
         "maxAmount": {
           "type": "integer",
           "format": "int64",
@@ -221,6 +225,11 @@
       "operationId": "paysplit_get_source",
       "parameters": [
         {
+          "name": "offset",
+          "in": "query",
+          "schema": {"type": "integer", "minimum": 0}
+        },
+        {
           "name": "wallet_id",
           "in": "path",
           "required": true,
@@ -273,6 +282,23 @@
         "400": {"$ref": "#/commonResponses/400"},
         "403": {"$ref": "#/commonResponses/403"},
         "413": {"$ref": "#/commonResponses/413"}
+      }
+    },
+    "resume-split": {
+      "summary": "Queue one unsent transfer or cancel its queued authorization",
+      "operationId": "paysplit_resume_split",
+      "parameters": [
+        {"name":"split_id","in":"path","required":true,"schema":{"type":"string"}}
+      ],
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {"type":"object","properties":{"cancel":{"type":"boolean","default":false}}}
+          }
+        }
+      },
+      "responses": {
+        "200": {"description":"Queued or unsent status, or an extension error."}
       }
     },
     "refresh-split": {

@@ -1,0 +1,19 @@
+{
+  "version": 4,
+  "operations": [
+    {
+      "op": "add_field",
+      "table": "sources",
+      "field": "service_fee_bps",
+      "type": "integer",
+      "default": 0
+    },
+    {
+      "op": "add_field",
+      "table": "sources",
+      "field": "internal_fee_bps",
+      "type": "integer",
+      "default": 0
+    }
+  ]
+}

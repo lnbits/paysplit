@@ -56,7 +56,8 @@ interface host {
     comment: option<string>,
     description: string,
     max-sat: option<u64>,
-    extra: list<tuple<string, string>>
+    extra: list<tuple<string, string>>,
+    fetch-only: bool
   }
 
   record pay-invoice-response {
@@ -68,7 +69,8 @@ interface host {
     amount-msat: u64,
     fee-msat: u64,
     pending: bool,
-    success: bool
+    success: bool,
+    payment-request: option<string>
   }
 
   record user-wallet-summary {
@@ -130,6 +132,16 @@ interface host {
     description: string, extra: list<tuple<string,string>>
   }
   pay-invoice: func(request: pay-invoice-request) -> pay-invoice-response;
+  record list-payments-request {
+    wallet-id: string, limit: option<u32>, cursor: option<string>, %from: option<u32>,
+    to: option<u32>, direction: option<string>, status: option<string>, tag: option<string>
+  }
+  record wallet-payment-summary {
+    payment-hash: string, amount-msat: s64, fee-msat: u64, status: string,
+    timestamp: u32, memo: option<string>, tag: option<string>
+  }
+  record list-payments-response { items: list<wallet-payment-summary>, next-cursor: option<string> }
+  list-payments: func(request: list-payments-request) -> list-payments-response;
   record refresh-request { wallet-id: string, checking-id: string }
   record refresh-response {
     checking-id: string, payment-hash: string, status: string, amount-msat: u64,
@@ -148,13 +160,42 @@ interface host {
   notifications-send-user-notification: func(request: send-user-notification-request) -> send-user-notification-response;
 }
 
+interface utils {
+  record fee-reserve-request { amount-msat: u64 }
+  record fee-reserve-response { fee-reserve-msat: u64 }
+  fee-reserve: func(request: fee-reserve-request) -> fee-reserve-response;
+}
+
+interface utils-lightning {
+  record invoice { bolt11: string }
+  record decoded { valid: bool, payment-hash: option<string>, amount-msat: option<u64> }
+  decode-invoice: func(request: invoice) -> decoded;
+}
+
+interface scheduler {
+  record query { scope: string, limit: u32, offset: u32 }
+  record page { schedules-json: string }
+  list-schedules: func(request: query) -> page;
+  record settings {
+    id: option<string>, handler: string, cron-expression: string, timezone: string,
+    payload-json: string, enabled: bool, scope: string
+  }
+  record job { schedule-json: string }
+  set-schedule: func(request: settings) -> job;
+}
+
 world paysplit {
+  import utils;
+  import utils-lightning;
+  import scheduler;
   import host;
 
   export list-wallets: func(request-json: string) -> string;
   export get-source: func(request-json: string) -> string;
   export save-source: func(request-json: string) -> string;
   export delete-source: func(request-json: string) -> string;
+  export resume-split: func(request-json: string) -> string;
+  export resume-queued: func(event-json: string) -> string;
   export refresh-split: func(request-json: string) -> string;
   export record-payment: func(event-json: string) -> string;
 }

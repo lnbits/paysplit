@@ -1,7 +1,22 @@
-# PaySplit 0.3.0 development prerelease
+# PaySplit 0.4.0 development prerelease
 
-[PaySplit](https://github.com/lnbits/splitpayments) can now send shares to other owned Lightning wallets and refresh pending transfers. An atomic receipt claim records all planned shares before dispatch and prevents automatic resends after an interruption.
+[PaySplit](https://github.com/lnbits/splitpayments) now budgets routing fees
+on each external payment and accepts separate external and internal service
+fee rates. Review your operator's rates before enabling splits. The previous
+reserve becomes a minimum. This budget cannot guarantee fees or wallet balance.
 
-Approve storage transactions, payment refresh and policy-bound public invoices on upgrade. Wallet watches and background spending still require per-wallet grants. Check reserved and uncertain transfers against wallet history before taking manual action. The optional fixed reserve does not cap routing fees.
+Recover untouched shares individually using **Resume unsent**. Only the
+original recipient and amount are eligible. Payment checks reconcile pending
+and interrupted transfers without sending funds. Leave ambiguous transfers
+reserved. Check older receipts without a hash manually.
 
-Requires LNbits 1.8.0-rc1 with the APIs in [tested dev commit 1e19454393](https://github.com/lnbits/lnbits/commit/1e19454393f2f3b8479ec2decd1e1ff636c20ea8). Earlier builds with the same version may lack required APIs. Install the attached ZIP after verifying `SHA256SUMS`. Tests use an isolated FakeWallet environment.
+Migration 4 preserves existing plans and adds service rates defaulting to zero.
+Approve basic utilities, wallet payment history and a per-user recovery schedule
+in addition to existing per-wallet grants. The schedule starts on the first
+recovery request. Ten transfers fit the default wallet call budget. Larger
+legacy batches need manual continuation.
+
+Requires LNbits 1.8.0-rc1 with the APIs in [dev 1e194543](https://github.com/lnbits/lnbits/commit/1e19454393f2f3b8479ec2decd1e1ff636c20ea8).
+Earlier builds with the same version may lack required APIs. Verify the ZIP
+against SHA256SUMS before installing. Testing used FakeWallet and simulated
+LNURL providers. Live payments remain unverified.
