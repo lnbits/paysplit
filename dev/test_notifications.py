@@ -628,6 +628,13 @@ class PaymentNotificationsTest(unittest.TestCase):
             )
             self.assertEqual(result["ok"], wallet == "wallet-2")
 
+    def test_integer_msats_above_double_precision(self):
+        self.targets = [dict(self.targets[0], percent=100)]
+        self.source["max_amount"] = 10_000_000_000_000
+        self.assertIn("skipped", self.invoke(amountMsat=10_000_000_000_000_001)["data"])
+        self.invoke(amountMsat=9_999_999_999_999_999)
+        self.assertEqual(self.payments, [("alice@example.com", 9_999_999_999_999)])
+
     def test_outgoing_fee_reserve_and_service_budget(self):
         self.minimum = 2501
         self.percent = 10

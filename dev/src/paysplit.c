@@ -1378,15 +1378,18 @@ char *record_payment(const char *event_json) {
       json_bool_value(event_json, "splitted", false) ||
       json_bool_value(event_json, "background_payment", false))
     return ok_json("{\"skipped\":\"split payment\"}");
-  double amount_msat = json_number_value(event_json, "amount_msat", 0);
-  if (amount_msat <= 0) {
-    amount_msat = json_number_value(event_json, "amountMsat", 0);
-  }
-  if (amount_msat <= 0) {
-    amount_msat = json_number_value(event_json, "amount", 0);
-  }
-  if (!isfinite(amount_msat) || amount_msat > 2.1e18) return error_json("Invalid amount.");
-  int64_t amount_sat = (int64_t)floor(amount_msat / 1000.0);
+  // The host serializes integer msats. Avoid rounding up near a whole-sat
+  // boundary above the exact range of IEEE-754 doubles.
+  const char *amount = json_field(event_json, "amount_msat");
+  if (!amount) amount = json_field(event_json, "amountMsat");
+  if (!amount) amount = json_field(event_json, "amount");
+  if (!amount || !isdigit((unsigned char)*amount))
+    return ok_json("{\"skipped\":\"invalid amount\"}");
+  char *end = NULL;
+  uint64_t amount_msat = strtoull(amount, &end, 10);
+  if (!strchr(",}", *skip_ws(end)) || amount_msat > 2100000000000000000ULL)
+    return error_json("Invalid amount.");
+  int64_t amount_sat = (int64_t)(amount_msat / 1000);
   if (amount_sat <= 0) {
     free(wallet_id);
     free(payment_hash);
@@ -1410,7 +1413,7 @@ char *record_payment(const char *event_json) {
     free_source(&source);
     return ok_json("{\"skipped\":\"source disabled\"}");
   }
-  if (source.max_amount > 0 && amount_msat > (double)source.max_amount * 1000) {
+  if (source.max_amount > 0 && amount_msat > (uint64_t)source.max_amount * 1000) {
     finish_transaction(false);
     free(wallet_id);
     free(payment_hash);
@@ -1445,8 +1448,7 @@ char *record_payment(const char *event_json) {
     Target *t = &targets.items[i];
     bool internal = internal_target(t->lnurl);
     uint64_t bps = (uint64_t)round(t->percent * 100);
-    uint64_t msat = (uint64_t)amount_msat;
-    uint64_t budget = (msat / 10000) * bps + (msat % 10000) * bps / 10000;
+    uint64_t budget = (amount_msat / 10000) * bps + (amount_msat % 10000) * bps / 10000;
     uint64_t share = payout_sats(&source, budget, internal);
     if (!share) continue;
     plan[i] = (Transfer){
