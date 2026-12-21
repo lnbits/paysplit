@@ -18,15 +18,25 @@ async def check(folder, archive):
     from lnbits.core.crud.extensions import (
         create_installed_extension,
         create_user_extension,
+        update_user_extension,
     )
     from lnbits.core.crud.payments import get_standalone_payment
     from lnbits.core.crud.users import create_account
     from lnbits.core.crud.wallets import create_wallet, get_wallet
     from lnbits.core.helpers import migrate_databases, migrate_extension_database
     from lnbits.core.models.extensions import InstallableExtension, UserExtension
-    from lnbits.core.services.payments import create_invoice, update_pending_payment
+    from lnbits.core.services.payments import (
+        create_invoice,
+        pay_invoice,
+        update_pending_payment,
+    )
+    from lnbits.core.services.scheduler import scheduler
+    from lnbits.core.wasm_ext.wasm.scheduler import dispatch_wasm_schedule
     from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
-    from lnbits.core.wasm_ext.routes.register import register_wasm_extension
+    from lnbits.core.wasm_ext.routes.register import (
+        register_wasm_extension,
+        unregister_wasm_extension,
+    )
     from lnbits.core.wasm_ext.wasm.events import dispatch_wasm_invoice_paid
     from lnbits.core.wasm_ext.wasm.invoke import invoke_wasm_extension_export as invoke
     from lnbits.core.wasm_ext.wasm.loader import load_wasm_extension
@@ -72,7 +82,8 @@ async def check(folder, archive):
             user=account.id, extension=ext.id, active=True, permissions=grants
         )
     )
-    await register_wasm_extension(FastAPI(), ext.id)
+    app = FastAPI()
+    await register_wasm_extension(app, ext.id)
 
     async def call(name, **args):
         result = await invoke(ext.id, name, args, user=account)
@@ -104,9 +115,143 @@ async def check(folder, archive):
     assert recent[0]["amount_sat"] == 500
     assert (await get_wallet(target.id)).balance_msat == 500000
     assert (await get_wallet(source.id)).balance_msat == 500000
+
+    async def receipt(amount=1000):
+        invoice = await create_invoice(
+            wallet_id=source.id, amount=amount, memo="Fixture"
+        )
+        assert (await fake.pay_invoice(invoice.bolt11, 0)).ok
+        pending = await get_standalone_payment(invoice.payment_hash, incoming=True)
+        return await update_pending_payment(pending)
+
+    async def share(received):
+        recent = (await call("get-source", walletId=source.id))["recent"]
+        shares = [
+            s for s in recent if s["source_payment_hash"] == received.payment_hash
+        ]
+        assert len(shares) == 1
+        return shares[0]
+
+    async def interrupt():
+        payment = await receipt()
+        with patch(
+            "lnbits.core.services.payments.create_payment_request",
+            side_effect=RuntimeError("Interrupted"),
+        ):
+            await dispatch_wasm_invoice_paid(payment)
+        original = await share(payment)
+        assert original["status"] == "unsent"
+        return payment, original["id"]
+
+    with patch(
+        "lnbits.core.services.payments.satoshis_amount_as_fiat",
+        AsyncMock(return_value=1),
+    ):
+        payment, split_id = await interrupt()
+        other = await create_account()
+        assert not (
+            await invoke(ext.id, "resume-split", {"splitId": split_id}, user=other)
+        )["ok"]
+        assert (await call("resume-split", splitId=split_id))["status"] == "queued"
+        (job,) = (
+            await scheduler.list_paginated("extension:paysplit", user_id=account.id)
+        ).data
+        unregister_wasm_extension(app, ext.id)
+        await register_wasm_extension(app, ext.id)
+        await asyncio.gather(dispatch_wasm_schedule(job), dispatch_wasm_schedule(job))
+        await dispatch_wasm_invoice_paid(payment)
+        assert (await share(payment))["status"] == "success"
+        assert (await get_wallet(target.id)).balance_msat == 1000000
+
+        async def lose_reply(*args, **kwargs):
+            result = await pay_invoice(*args, **kwargs)
+            assert result.success
+            raise RuntimeError("Interrupted after payment")
+
+        payment = await receipt()
+        with patch("lnbits.core.services.payments.pay_invoice", lose_reply):
+            await dispatch_wasm_invoice_paid(payment)
+        reserved = await share(payment)
+        assert reserved["status"] == "reserved" and reserved["target_payment_hash"]
+        assert not (
+            await invoke(
+                ext.id, "resume-split", {"splitId": reserved["id"]}, user=account
+            )
+        )["ok"]
+        assert (await call("refresh-split", splitId=reserved["id"]))[
+            "status"
+        ] == "success"
+        assert (await get_wallet(target.id)).balance_msat == 1500000
+
+        payment, split_id = await interrupt()
+        assert (await call("resume-split", splitId=split_id))["status"] == "queued"
+        grants["wallet.pay_invoice_background"][0]["enabled"] = False
+        await update_user_extension(
+            UserExtension(
+                user=account.id, extension=ext.id, active=True, permissions=grants
+            )
+        )
+        await dispatch_wasm_schedule(job)
+        assert (await share(payment))["status"] == "unconfirmed"
+        await dispatch_wasm_schedule(job)
+        assert (await get_wallet(target.id)).balance_msat == 1500000
+        grants["wallet.pay_invoice_background"][0].update(
+            enabled=True, destination_policy="external_allowed"
+        )
+        await update_user_extension(
+            UserExtension(
+                user=account.id, extension=ext.id, active=True, permissions=grants
+            )
+        )
+        await call(
+            "save-source",
+            walletId=source.id,
+            serviceFeeBps=100,
+            targets=[{"lnurl": "alice@example.com", "percent": 50}],
+        )
+        settings.lnbits_reserve_fee_percent = 1
+        settings.lnbits_reserve_fee_min = 2000
+
+        async def mock_lnurl(receiver, expected_sats):
+            payment = await receipt()
+            recipient = await create_invoice(
+                wallet_id=receiver, amount=expected_sats, memo="Mock LNURL"
+            )
+            action = SimpleNamespace(pr=recipient.bolt11, successAction=None)
+            with patch(
+                "lnbits.core.services.lnurl.fetch_lnurl_pay_request",
+                AsyncMock(return_value=(None, action)),
+            ) as fetch:
+                await dispatch_wasm_invoice_paid(payment)
+                assert fetch.await_args.kwargs["data"].amount == expected_sats * 1000
+            return await share(payment)
+
+        successful = await mock_lnurl(target.id, 490)
+        assert successful["status"] == "success" and successful["amount_sat"] == 490
+        self_payment = await mock_lnurl(source.id, 490)
+        assert self_payment["status"] == "unconfirmed"
+        assert (await get_wallet(target.id)).balance_msat == 1990000
+
+        # A concurrent user withdrawal can spend the receipt before dispatch.
+        payment = await receipt()
+        balance = (await get_wallet(source.id)).balance_msat // 1000
+        drain = await create_invoice(
+            wallet_id=target.id, amount=balance, memo="Fixture withdrawal"
+        )
+        assert (
+            await pay_invoice(wallet_id=source.id, payment_request=drain.bolt11)
+        ).success
+        await call(
+            "save-source",
+            walletId=source.id,
+            targets=[{"lnurl": "wallet:" + target.id, "percent": 50}],
+        )
+        await dispatch_wasm_invoice_paid(payment)
+        assert (await share(payment))["status"] == "unconfirmed"
+        assert (await get_wallet(source.id)).balance_msat == 0
     await fake.cleanup()
     print(
-        "Archive, activation, SQLite, FakeWallet, internal payment and concurrent replay OK"
+        "Archive, reactivation, SQLite, FakeWallet, replay, recovery and grant revocation OK"
     )
 
 

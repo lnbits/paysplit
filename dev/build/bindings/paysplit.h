@@ -14,10 +14,57 @@ typedef struct paysplit_string_t {
   size_t len;
 } paysplit_string_t;
 
+typedef struct lnbits_extension_utils_fee_reserve_request_t {
+  uint64_t   amount_msat;
+} lnbits_extension_utils_fee_reserve_request_t;
+
+typedef struct lnbits_extension_utils_fee_reserve_response_t {
+  uint64_t   fee_reserve_msat;
+} lnbits_extension_utils_fee_reserve_response_t;
+
+typedef struct lnbits_extension_utils_lightning_invoice_t {
+  paysplit_string_t   bolt11;
+} lnbits_extension_utils_lightning_invoice_t;
+
 typedef struct {
   bool is_some;
   paysplit_string_t val;
 } paysplit_option_string_t;
+
+typedef struct {
+  bool is_some;
+  uint64_t val;
+} paysplit_option_u64_t;
+
+typedef struct lnbits_extension_utils_lightning_decoded_t {
+  bool   valid;
+  paysplit_option_string_t   payment_hash;
+  paysplit_option_u64_t   amount_msat;
+} lnbits_extension_utils_lightning_decoded_t;
+
+typedef struct lnbits_extension_scheduler_query_t {
+  paysplit_string_t   scope;
+  uint32_t   limit;
+  uint32_t   offset;
+} lnbits_extension_scheduler_query_t;
+
+typedef struct lnbits_extension_scheduler_page_t {
+  paysplit_string_t   schedules_json;
+} lnbits_extension_scheduler_page_t;
+
+typedef struct lnbits_extension_scheduler_settings_t {
+  paysplit_option_string_t   id;
+  paysplit_string_t   handler;
+  paysplit_string_t   cron_expression;
+  paysplit_string_t   timezone;
+  paysplit_string_t   payload_json;
+  bool   enabled;
+  paysplit_string_t   scope;
+} lnbits_extension_scheduler_settings_t;
+
+typedef struct lnbits_extension_scheduler_job_t {
+  paysplit_string_t   schedule_json;
+} lnbits_extension_scheduler_job_t;
 
 typedef struct lnbits_extension_host_storage_get_request_t {
   paysplit_string_t   table;
@@ -72,11 +119,6 @@ typedef struct lnbits_extension_host_storage_delete_response_t {
 } lnbits_extension_host_storage_delete_response_t;
 
 typedef struct {
-  bool is_some;
-  uint64_t val;
-} paysplit_option_u64_t;
-
-typedef struct {
   paysplit_string_t f0;
   paysplit_string_t f1;
 } paysplit_tuple2_string_string_t;
@@ -95,6 +137,7 @@ typedef struct lnbits_extension_host_pay_lnurl_request_t {
   paysplit_string_t   description;
   paysplit_option_u64_t   max_sat;
   paysplit_list_tuple2_string_string_t   extra;
+  bool   fetch_only;
 } lnbits_extension_host_pay_lnurl_request_t;
 
 typedef struct lnbits_extension_host_pay_invoice_response_t {
@@ -107,6 +150,7 @@ typedef struct lnbits_extension_host_pay_invoice_response_t {
   uint64_t   fee_msat;
   bool   pending;
   bool   success;
+  paysplit_option_string_t   payment_request;
 } lnbits_extension_host_pay_invoice_response_t;
 
 typedef struct lnbits_extension_host_user_wallet_summary_t {
@@ -185,6 +229,42 @@ typedef struct lnbits_extension_host_pay_invoice_request_t {
   paysplit_list_tuple2_string_string_t   extra;
 } lnbits_extension_host_pay_invoice_request_t;
 
+typedef struct {
+  bool is_some;
+  uint32_t val;
+} paysplit_option_u32_t;
+
+typedef struct lnbits_extension_host_list_payments_request_t {
+  paysplit_string_t   wallet_id;
+  paysplit_option_u32_t   limit;
+  paysplit_option_string_t   cursor;
+  paysplit_option_u32_t   from;
+  paysplit_option_u32_t   to;
+  paysplit_option_string_t   direction;
+  paysplit_option_string_t   status;
+  paysplit_option_string_t   tag;
+} lnbits_extension_host_list_payments_request_t;
+
+typedef struct lnbits_extension_host_wallet_payment_summary_t {
+  paysplit_string_t   payment_hash;
+  int64_t   amount_msat;
+  uint64_t   fee_msat;
+  paysplit_string_t   status;
+  uint32_t   timestamp;
+  paysplit_option_string_t   memo;
+  paysplit_option_string_t   tag;
+} lnbits_extension_host_wallet_payment_summary_t;
+
+typedef struct {
+  lnbits_extension_host_wallet_payment_summary_t *ptr;
+  size_t len;
+} lnbits_extension_host_list_wallet_payment_summary_t;
+
+typedef struct lnbits_extension_host_list_payments_response_t {
+  lnbits_extension_host_list_wallet_payment_summary_t   items;
+  paysplit_option_string_t   next_cursor;
+} lnbits_extension_host_list_payments_response_t;
+
 typedef struct lnbits_extension_host_refresh_request_t {
   paysplit_string_t   wallet_id;
   paysplit_string_t   checking_id;
@@ -199,12 +279,23 @@ typedef struct lnbits_extension_host_refresh_response_t {
   bool   success;
 } lnbits_extension_host_refresh_response_t;
 
+// Imported Functions from `lnbits:extension/utils`
+extern void lnbits_extension_utils_fee_reserve(lnbits_extension_utils_fee_reserve_request_t *request, lnbits_extension_utils_fee_reserve_response_t *ret);
+
+// Imported Functions from `lnbits:extension/utils-lightning`
+extern void lnbits_extension_utils_lightning_decode_invoice(lnbits_extension_utils_lightning_invoice_t *request, lnbits_extension_utils_lightning_decoded_t *ret);
+
+// Imported Functions from `lnbits:extension/scheduler`
+extern void lnbits_extension_scheduler_list_schedules(lnbits_extension_scheduler_query_t *request, lnbits_extension_scheduler_page_t *ret);
+extern void lnbits_extension_scheduler_set_schedule(lnbits_extension_scheduler_settings_t *request, lnbits_extension_scheduler_job_t *ret);
+
 // Imported Functions from `lnbits:extension/host`
 extern void lnbits_extension_host_storage_start_transaction(lnbits_extension_host_transaction_t *ret);
 extern void lnbits_extension_host_storage_commit_transaction(lnbits_extension_host_transaction_t *request, lnbits_extension_host_outcome_t *ret);
 extern void lnbits_extension_host_storage_rollback_transaction(lnbits_extension_host_transaction_t *request, lnbits_extension_host_outcome_t *ret);
 extern void lnbits_extension_host_create_invoice_public(lnbits_extension_host_create_invoice_public_request_t *request, lnbits_extension_host_invoice_t *ret);
 extern void lnbits_extension_host_pay_invoice(lnbits_extension_host_pay_invoice_request_t *request, lnbits_extension_host_pay_invoice_response_t *ret);
+extern void lnbits_extension_host_list_payments(lnbits_extension_host_list_payments_request_t *request, lnbits_extension_host_list_payments_response_t *ret);
 extern void lnbits_extension_host_refresh_payment(lnbits_extension_host_refresh_request_t *request, lnbits_extension_host_refresh_response_t *ret);
 extern void lnbits_extension_host_storage_get(lnbits_extension_host_storage_get_request_t *request, lnbits_extension_host_storage_get_response_t *ret);
 extern void lnbits_extension_host_storage_set(lnbits_extension_host_storage_set_request_t *request, lnbits_extension_host_storage_set_response_t *ret);
@@ -222,12 +313,28 @@ void exports_paysplit_list_wallets(paysplit_string_t *request_json, paysplit_str
 void exports_paysplit_get_source(paysplit_string_t *request_json, paysplit_string_t *ret);
 void exports_paysplit_save_source(paysplit_string_t *request_json, paysplit_string_t *ret);
 void exports_paysplit_delete_source(paysplit_string_t *request_json, paysplit_string_t *ret);
+void exports_paysplit_resume_split(paysplit_string_t *request_json, paysplit_string_t *ret);
+void exports_paysplit_resume_queued(paysplit_string_t *event_json, paysplit_string_t *ret);
 void exports_paysplit_refresh_split(paysplit_string_t *request_json, paysplit_string_t *ret);
 void exports_paysplit_record_payment(paysplit_string_t *event_json, paysplit_string_t *ret);
 
 // Helper Functions
 
+void lnbits_extension_utils_lightning_invoice_free(lnbits_extension_utils_lightning_invoice_t *ptr);
+
 void paysplit_option_string_free(paysplit_option_string_t *ptr);
+
+void paysplit_option_u64_free(paysplit_option_u64_t *ptr);
+
+void lnbits_extension_utils_lightning_decoded_free(lnbits_extension_utils_lightning_decoded_t *ptr);
+
+void lnbits_extension_scheduler_query_free(lnbits_extension_scheduler_query_t *ptr);
+
+void lnbits_extension_scheduler_page_free(lnbits_extension_scheduler_page_t *ptr);
+
+void lnbits_extension_scheduler_settings_free(lnbits_extension_scheduler_settings_t *ptr);
+
+void lnbits_extension_scheduler_job_free(lnbits_extension_scheduler_job_t *ptr);
 
 void lnbits_extension_host_storage_get_request_free(lnbits_extension_host_storage_get_request_t *ptr);
 
@@ -242,8 +349,6 @@ void lnbits_extension_host_storage_paginated_request_free(lnbits_extension_host_
 void lnbits_extension_host_storage_paginated_response_free(lnbits_extension_host_storage_paginated_response_t *ptr);
 
 void lnbits_extension_host_storage_delete_request_free(lnbits_extension_host_storage_delete_request_t *ptr);
-
-void paysplit_option_u64_free(paysplit_option_u64_t *ptr);
 
 void paysplit_tuple2_string_string_free(paysplit_tuple2_string_string_t *ptr);
 
@@ -274,6 +379,16 @@ void lnbits_extension_host_create_invoice_public_request_free(lnbits_extension_h
 void lnbits_extension_host_invoice_free(lnbits_extension_host_invoice_t *ptr);
 
 void lnbits_extension_host_pay_invoice_request_free(lnbits_extension_host_pay_invoice_request_t *ptr);
+
+void paysplit_option_u32_free(paysplit_option_u32_t *ptr);
+
+void lnbits_extension_host_list_payments_request_free(lnbits_extension_host_list_payments_request_t *ptr);
+
+void lnbits_extension_host_wallet_payment_summary_free(lnbits_extension_host_wallet_payment_summary_t *ptr);
+
+void lnbits_extension_host_list_wallet_payment_summary_free(lnbits_extension_host_list_wallet_payment_summary_t *ptr);
+
+void lnbits_extension_host_list_payments_response_free(lnbits_extension_host_list_payments_response_t *ptr);
 
 void lnbits_extension_host_refresh_request_free(lnbits_extension_host_refresh_request_t *ptr);
 

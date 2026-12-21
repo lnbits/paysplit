@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "tables": {
     "sources": {
       "fields": [
@@ -39,6 +39,16 @@
         },
         {
           "name": "fee_reserve_sat",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "service_fee_bps",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "internal_fee_bps",
           "type": "integer",
           "default": 0
         }

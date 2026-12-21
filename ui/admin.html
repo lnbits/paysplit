@@ -53,12 +53,22 @@
             />
           </label>
           <label class="paysplit-field">
-            <span>Reserve per external transfer (sats)</span>
+            <span>Minimum external reserve (sats)</span>
             <input id="feeReserve" type="number" min="0" step="1" value="0" />
           </label>
+          <label class="paysplit-field">
+            <span>External service fee (%)</span>
+            <input id="serviceFee" type="number" min="0" max="100" step="0.01" value="0" />
+          </label>
+          <label class="paysplit-field">
+            <span>Internal service fee (%)</span>
+            <input id="internalFee" type="number" min="0" max="100" step="0.01" value="0" />
+          </label>
         </div>
-        <p>Each external share is reduced by the reserve. Shares at or below it are skipped.
-          Actual routing fees vary. Wallet transfers use the full share.</p>
+        <p>LNbits calculates the routing reserve for each external payment. Use zero
+          for the minimum to follow LNbits exactly. Enter any separate service fees
+          charged by your instance. A fee budget that is too low can use other funds
+          in the wallet. Shares too small to cover fees and one sat are skipped.</p>
 
         <label class="paysplit-toggle">
           <input id="enabledInput" type="checkbox" checked />
@@ -97,7 +107,7 @@
         <div class="paysplit-card-header">
           <div>
             <h2>Split Targets</h2>
-            <p>Total percentage must be 100 or less.</p>
+            <p>Up to 10 transfers per receipt run immediately. Resume additional unsent shares below. Total percentage must be 100 or less.</p>
           </div>
           <button id="addTargetButton" class="paysplit-button" type="button">
             <span class="material-icons">add</span>
@@ -144,8 +154,17 @@
 
       <section class="paysplit-card">
         <h2>Recent transfers</h2>
-        <p>Unsent shares have not been dispatched. Check reserved and unconfirmed shares against wallet history. Checking a payment never resends funds.</p>
+        <p>Resume queues only the selected unsent share for a background payment,
+          one share per minute. Reload to check progress. For reserved or unconfirmed
+          shares, compare the payment hash, amount and transfer ID with the outgoing
+          payment in your wallet. Leave unclear results reserved. Checking never resends.</p>
         <div id="recent" aria-live="polite"></div>
+        <button id="older" class="paysplit-button" type="button" hidden>Load older transfers</button>
+        <dialog id="resumeDialog">
+          <p id="resumePrompt"></p>
+          <button type="button" value="cancel">Cancel</button>
+          <button type="button" value="resume">Queue payment</button>
+        </dialog>
       </section>
       <section id="statusBox" class="paysplit-status" hidden></section>
     </main>

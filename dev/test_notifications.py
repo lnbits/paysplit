@@ -65,6 +65,20 @@ class PaymentNotificationsTest(unittest.TestCase):
         self.commit_ok = True
         self.dispatch_error = False
         self.refresh_hash = "payment-hash"
+        self.refresh_status = "success"
+        self.refresh_msat = 300000
+        self.reserves = []
+        self.minimum = 0
+        self.percent = 0
+        self.invoices = {}
+        self.jobs = []
+        self.history = []
+        self.invoice_error = False
+        self.drop_result = False
+        self.prepare_failure = False
+        self.wrong_amount = False
+        self.lost_commit = False
+        self.lost_result = False
 
     def start(self, store):
         self.assertIsNone(self.tx)
@@ -74,12 +88,23 @@ class PaymentNotificationsTest(unittest.TestCase):
     def finish(self, store, request):
         self.assertEqual(self.tx, getattr(request, "tx-id"))
         self.tx = None
+        if self.lost_commit and any(s["status"] == "reserved" for s in self.splits):
+            return record(ok=False)
         return record(ok=self.commit_ok)
 
     def storage_get(self, store, request):
         self.assertEqual(getattr(request, "tx-id"), self.tx)
         if request.table == "claims":
             item = self.claims.get(request.id)
+        elif request.table == "targets":
+            item = next(
+                (
+                    dict(t, source_wallet_id="wallet-1")
+                    for t in self.targets
+                    if t["id"] == request.id
+                ),
+                None,
+            )
         elif request.table == "splits":
             item = next((s for s in self.splits if s["id"] == request.id), None)
         else:
@@ -114,12 +139,16 @@ class PaymentNotificationsTest(unittest.TestCase):
             self.targets.append(row)
         else:
             self.assertEqual(request.table, "splits")
-            if row["status"] == "unsent":
+            if row["status"] in ("unsent", "queued", "reserved"):
                 self.assertEqual(self.tx, "tx")
-                self.assertFalse(self.payments)
+                if row["status"] == "reserved":
+                    self.assertTrue(row["target_payment_hash"])
+                    self.calls.append("reserve")
             else:
                 self.assertIsNone(self.tx)
-                self.calls.append("reserve" if row["status"] == "reserved" else "save")
+                self.calls.append("save")
+                if self.lost_result:
+                    return record(ok=False)
             self.splits = [s for s in self.splits if s["id"] != row["id"]]
             self.splits.append(row)
         return record(ok=True)
@@ -129,56 +158,101 @@ class PaymentNotificationsTest(unittest.TestCase):
         return record(
             checking_id="checking-id",
             payment_hash=self.refresh_hash,
-            status="success",
-            amount_msat=300000,
-            pending=False,
-            success=True,
+            status=self.refresh_status,
+            amount_msat=self.refresh_msat,
+            pending=self.refresh_status == "pending",
+            success=self.refresh_status == "success",
+        )
+
+    def fee_reserve(self, store, request):
+        msat = getattr(request, "amount-msat")
+        self.reserves.append(msat)
+        return record(fee_reserve_msat=max(self.minimum, msat * self.percent // 100))
+
+    def schedule(self, store, request):
+        self.assertIsNone(self.tx)
+        self.assertEqual(request.scope, "user")
+        self.assertEqual(request.handler, "resume-queued")
+        self.assertEqual(getattr(request, "cron-expression"), "* * * * *")
+        self.assertEqual(self.jobs, [])
+        self.jobs.append({"id": "job", "handler": request.handler, "enabled": True})
+        return record(schedule_json=json.dumps(self.jobs[0]))
+
+    def list_payments(self, store, request):
+        self.assertEqual(getattr(request, "wallet-id"), "wallet-1")
+        self.assertEqual(request.direction, "outgoing")
+        self.assertEqual(request.tag, "paysplit")
+        return record(items=self.history, next_cursor=None)
+
+    def decode(self, store, request):
+        destination, sats = self.invoices[request.bolt11]
+        return record(
+            valid=True,
+            payment_hash="internal" if destination == "wallet-2" else "payment-hash",
+            amount_msat=sats * 1000 + self.wrong_amount,
         )
 
     def invoice(self, store, request):
         self.assertIsNone(self.tx)
         split = next(s for s in self.splits if s["id"] == getattr(request, "source-id"))
         self.assertEqual(split["recipient_wallet"], "wallet-2")
-        self.assertEqual(split["status"], "reserved")
-        self.assertEqual(request.amount, 500)
+        self.assertEqual(split["status"], "unsent")
+        self.assertEqual(split["amount_sat"], request.amount)
+        if self.invoice_error:
+            raise RuntimeError("Interrupted invoice creation")
+        self.invoices["ln-test"] = ("wallet-2", int(request.amount))
         return record(payment_hash="internal", payment_request="ln-test")
 
     def pay_invoice(self, store, request):
-        self.assertEqual(getattr(request, "payment-request"), "ln-test")
-        self.assertEqual(getattr(request, "max-sat"), 500)
-        self.payments.append(("wallet-2", 500))
+        self.assertEqual(getattr(request, "wallet-id"), "wallet-1")
+        self.assertIsNone(self.tx)
+        self.assertTrue(self.claims)
+        transfer = self.splits[-1]
+        self.assertEqual(transfer["status"], "reserved")
+        self.assertEqual(request.description, "PaySplit transfer " + transfer["id"])
+        destination, amount = self.invoices[getattr(request, "payment-request")]
+        self.assertEqual(getattr(request, "max-sat"), amount)
+        self.assertEqual(transfer["amount_sat"], amount)
+        if self.dispatch_error:
+            raise RuntimeError("Simulated lost payment response")
+        outcome = self.outcomes[len(self.payments)]
+        self.calls.append("pay")
+        self.payments.append((destination, amount))
+        if self.drop_result:
+            raise RuntimeError("Interrupted after spending")
         return record(
-            ok=True,
-            error=None,
-            checking_id="checking-id",
-            payment_hash="internal",
-            status="success",
-            amount_msat=500000,
+            ok=outcome not in ("fail", "denied"),
+            error="Payment failed" if outcome == "fail" else None,
+            checking_id=None if outcome == "denied" else "checking-id",
+            payment_hash=(
+                None if outcome == "denied" else transfer["target_payment_hash"]
+            ),
+            status=None if outcome == "denied" else outcome,
+            amount_msat=0 if outcome == "denied" else amount * 1000,
             fee_msat=0,
-            pending=False,
-            success=True,
+            pending=outcome == "pending",
+            success=outcome == "success",
+            payment_request=None,
         )
 
     def pay_lnurl(self, store, request):
         self.assertEqual(getattr(request, "wallet-id"), "wallet-1")
         self.assertIsNone(self.tx)
-        self.assertTrue(self.claims)
-        self.assertEqual(self.splits[-1]["status"], "reserved")
-        if self.dispatch_error:
-            raise RuntimeError("Simulated lost payment response")
-        outcome = self.outcomes[len(self.payments)]
-        self.calls.append("pay")
-        self.payments.append((request.lnurl, request.amount))
+        self.assertTrue(getattr(request, "fetch-only"))
+        if self.invoice_error:
+            raise RuntimeError("Interrupted invoice creation")
+        self.invoices["ln-external"] = (request.lnurl, int(request.amount))
         return record(
-            ok=outcome != "fail",
-            error="Payment failed" if outcome == "fail" else None,
-            checking_id="checking-id",
-            payment_hash="payment-hash",
-            status=outcome,
-            amount_msat=int(request.amount * 1000),
+            ok=not self.prepare_failure,
+            error=None,
+            checking_id=None,
+            payment_hash=None,
+            status=None,
+            amount_msat=0,
             fee_msat=0,
-            pending=outcome == "pending",
-            success=outcome == "success",
+            pending=False,
+            success=False,
+            payment_request=None if self.prepare_failure else "ln-external",
         )
 
     def notify(self, store, request):
@@ -195,12 +269,23 @@ class PaymentNotificationsTest(unittest.TestCase):
         linker = component.Linker(self.engine)
         linker.add_wasip2()
         with linker.root() as root:
+            with root.add_instance("lnbits:extension/utils") as utils:
+                utils.add_func("fee-reserve", self.fee_reserve)
+            with root.add_instance("lnbits:extension/utils-lightning") as lightning:
+                lightning.add_func("decode-invoice", self.decode)
+            with root.add_instance("lnbits:extension/scheduler") as scheduler:
+                scheduler.add_func("set-schedule", self.schedule)
+                scheduler.add_func(
+                    "list-schedules",
+                    lambda store, req: record(schedules_json=json.dumps(self.jobs)),
+                )
             with root.add_instance("lnbits:extension/host") as host:
                 for name, handler in {
                     "storage-start-transaction": self.start,
                     "storage-commit-transaction": self.finish,
                     "storage-rollback-transaction": self.finish,
                     "refresh-payment": self.refresh,
+                    "list-payments": self.list_payments,
                     "create-invoice-public": self.invoice,
                     "pay-invoice": self.pay_invoice,
                     "storage-get": self.storage_get,
@@ -406,9 +491,12 @@ class PaymentNotificationsTest(unittest.TestCase):
             for i in range(100)
         ]
         self.outcomes = ["pending"] * len(self.targets)
-        self.invoke()
+        self.assertEqual(self.invoke()["data"]["unsent"], 90)
+        self.assertEqual(len(self.payments), 10)
+        self.assertEqual(len(self.splits), 100)
+        self.assertEqual(sum(row["status"] == "unsent" for row in self.splits), 90)
         expected = "Received amount: 1000 sats" + "".join(
-            f"\nSplit {i + 1}: {target['alias']} 10 sats. pending"
+            f"\nSplit {i + 1}: {target['alias']} 10 sats. {'pending' if i < 10 else 'unsent'}"
             for i, target in enumerate(self.targets)
         )
         for channel in ("email", "nostr", "telegram"):
@@ -539,6 +627,188 @@ class PaymentNotificationsTest(unittest.TestCase):
                 },
             )
             self.assertEqual(result["ok"], wallet == "wallet-2")
+
+    def test_integer_msats_above_double_precision(self):
+        self.targets = [dict(self.targets[0], percent=100)]
+        self.source["max_amount"] = 10_000_000_000_000
+        self.assertIn("skipped", self.invoke(amountMsat=10_000_000_000_000_001)["data"])
+        self.invoke(amountMsat=9_999_999_999_999_999)
+        self.assertEqual(self.payments, [("alice@example.com", 9_999_999_999_999)])
+
+    def test_outgoing_fee_reserve_and_service_budget(self):
+        self.minimum = 2501
+        self.percent = 10
+        self.source.update(service_fee_bps=100, internal_fee_bps=200)
+        self.targets[1]["lnurl"] = "wallet:wallet-2"
+        self.targets[2]["percent"] = 1
+        self.invoke()
+        self.assertEqual(
+            self.payments,
+            [("alice@example.com", 450), ("wallet-2", 294), ("charlie@example.com", 7)],
+        )
+        self.assertIn(450000, self.reserves)
+        self.assertIn(7000, self.reserves)
+        self.assertNotIn(1000000, self.reserves)
+        self.assertNotIn(294000, self.reserves)
+
+    def test_minimum_and_percentage_never_exceed_share(self):
+        for minimum, percent in ((1234, 0), (600000, 1), (2000, 7), (0, 100)):
+            with self.subTest(minimum=minimum, percent=percent):
+                self.setUp()
+                self.minimum = minimum
+                self.percent = percent
+                self.invoke(amountMsat=1000555)
+                for target in self.targets:
+                    budget = 1000555 * target["percent"] // 100
+                    paid = dict(self.payments).get(target["lnurl"], 0)
+
+                    def cost(sats):
+                        return sats * 1000 + max(minimum, sats * 10 * percent)
+
+                    if paid:
+                        self.assertLessEqual(cost(paid), budget)
+                    self.assertGreater(cost(paid + 1), budget)
+
+    def test_invalid_service_fees(self):
+        for key in ["internalFeeBps", "serviceFeeBps"]:
+            for value in [-1, 0.1, 10001, "4"]:
+                self.assertFalse(
+                    self.call_export(
+                        "save-source", {"walletId": "wallet-1", key: value}
+                    )["ok"]
+                )
+
+    def test_preparation_interruption_keeps_each_share_resumable(self):
+        for first in ("alice@example.com", "wallet:wallet-2"):
+            with self.subTest(first=first):
+                self.setUp()
+                self.targets[0]["lnurl"] = first
+                self.invoice_error = True
+                with self.assertRaisesRegex(
+                    RuntimeError, "Interrupted invoice creation"
+                ):
+                    self.invoke()
+                self.assertEqual([s["status"] for s in self.splits], ["unsent"] * 3)
+                self.assertEqual(self.payments, [])
+                self.invoice_error = False
+                requests = [{"splitId": s["id"]} for s in self.splits]
+                for req in requests:
+                    self.assertTrue(self.call_export("resume-split", req)["ok"])
+                    self.assertFalse(self.call_export("resume-split", req)["ok"])
+                self.assertEqual(len(self.jobs), 1)
+                self.assertEqual(self.payments, [])
+                for _ in range(4):
+                    self.call_export("resume-queued", {})
+                self.assertEqual(
+                    [s["status"] for s in self.splits], ["success", "pending", "failed"]
+                )
+                self.assertIn("skipped", self.invoke()["data"])
+                for req in requests:
+                    self.assertFalse(self.call_export("resume-split", req)["ok"])
+                self.assertEqual(len(self.payments), 3)
+
+    def test_only_untouched_recipients_can_resume_after_lost_reply(self):
+        self.drop_result = True
+        with self.assertRaisesRegex(RuntimeError, "Interrupted after spending"):
+            self.invoke()
+        self.drop_result = False
+        for split, expected in (
+            ("split-0", False),
+            ("split-1", True),
+            ("split-2", True),
+        ):
+            self.assertEqual(
+                self.call_export("resume-split", {"splitId": split})["ok"], expected
+            )
+        for _ in range(3):
+            self.call_export("resume-queued", {})
+        self.assertEqual(
+            [a for a, _ in self.payments], [t["lnurl"] for t in self.targets]
+        )
+        req = {"splitId": "split-0"}
+        for memo, amount in [("other", -500000), ("PaySplit transfer split-0", 500000)]:
+            self.history = [
+                record(
+                    payment_hash="payment-hash",
+                    tag="paysplit",
+                    memo=memo,
+                    amount_msat=amount,
+                    timestamp=1000,
+                    fee_msat=1,
+                    status="success",
+                )
+            ]
+            self.assertFalse(self.call_export("refresh-split", req)["ok"])
+        self.history = [
+            record(
+                payment_hash="payment-hash",
+                tag="paysplit",
+                memo="PaySplit transfer split-0",
+                amount_msat=-500000,
+                timestamp=1000,
+                fee_msat=1,
+                status="success",
+            )
+        ]
+        self.assertFalse(self.call_export("refresh-split", req)["ok"])
+        self.refresh_msat = 500000
+        self.assertEqual(
+            self.call_export("refresh-split", req)["data"]["status"], "success"
+        )
+        self.assertEqual(len(self.payments), 3)
+
+    def test_lost_reservation_or_result_is_not_replayed(self):
+        for failure, expected_debits in [("lost_commit", 0), ("lost_result", 1)]:
+            with self.subTest(failure=failure):
+                self.setUp()
+                setattr(self, failure, True)
+                self.assertFalse(self.invoke()["ok"])
+                setattr(self, failure, False)
+                self.assertIn("skipped", self.invoke()["data"])
+                self.assertFalse(
+                    self.call_export("resume-split", {"splitId": "split-0"})["ok"]
+                )
+                self.assertEqual(len(self.payments), expected_debits)
+                self.assertEqual(self.splits[-1]["status"], "reserved")
+
+    def test_changed_configuration_cancel_and_failed_preparation(self):
+        self.prepare_failure = True
+        self.invoke()
+        req = {"splitId": "split-1"}
+        self.assertTrue(self.call_export("resume-split", req)["ok"])
+        self.assertTrue(self.call_export("resume-split", dict(req, cancel=True))["ok"])
+        self.prepare_failure = False
+        self.call_export("resume-queued", {})
+        self.assertTrue(self.call_export("resume-split", req)["ok"])
+        self.targets[1]["lnurl"] = "changed@example.com"
+        self.assertFalse(self.call_export("resume-queued", {})["ok"])
+        self.assertFalse(self.call_export("resume-split", req)["ok"])
+        self.source["enabled"] = False
+        self.assertFalse(self.call_export("resume-split", {"splitId": "split-0"})["ok"])
+        self.assertEqual(self.payments, [])
+
+    def test_malformed_invoice_amount_prevents_dispatch(self):
+        self.wrong_amount = True
+        self.invoke()
+        self.assertEqual(self.payments, [])
+        self.assertTrue(all(s["status"] == "unsent" for s in self.splits))
+
+    def test_unknown_host_errors_do_not_signal_final_failure(self):
+        self.outcomes[0] = "denied"
+        self.invoke()
+        self.assertEqual(self.splits[0]["status"], "unconfirmed")
+        self.assertFalse(self.call_export("resume-split", {"splitId": "split-0"})["ok"])
+
+    def test_pending_refresh_then_failure_never_resends(self):
+        self.invoke()
+        req = {"splitId": "split-1"}
+        for status in ("pending", "failed"):
+            self.refresh_status = status
+            self.assertEqual(
+                self.call_export("refresh-split", req)["data"]["status"], status
+            )
+        self.assertFalse(self.call_export("resume-split", req)["ok"])
+        self.assertEqual(len(self.payments), 3)
 
     def test_configuration_requests_notification_permission(self):
         config = json.loads((ROOT / "config.json").read_text())

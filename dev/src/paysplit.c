@@ -16,6 +16,7 @@
 #define TARGET_TABLE "targets"
 #define SPLIT_TABLE "splits"
 #define EXT_ID "paysplit"
+#define EVENT_TRANSFERS 10
 #define NOTIFY_EMAIL 1
 #define NOTIFY_NOSTR 2
 #define NOTIFY_TELEGRAM 4
@@ -26,6 +27,8 @@ typedef struct {
   char *wallet_name;
   int64_t max_amount;
   int64_t fee_reserve_sat;
+  uint32_t service_fee_bps;
+  uint32_t internal_fee_bps;
   bool enabled;
   unsigned int notification_channels;
   uint64_t created_at;
@@ -387,50 +390,6 @@ char *lnbits_list_user_wallets_json(void) {
   return buffer.data;
 }
 
-LnbitsPayResponse lnbits_pay_lnurl(
-  const char *wallet_id,
-  const char *lnurl,
-  double amount,
-  const char *currency,
-  const char *comment,
-  const char *description,
-  uint64_t max_sat,
-  const char *extra_json
-) {
-  (void)extra_json;
-  lnbits_extension_host_pay_lnurl_request_t request = {0};
-  lnbits_extension_host_pay_invoice_response_t response = {0};
-  paysplit_string_dup(&request.wallet_id, wallet_id);
-  paysplit_string_dup(&request.lnurl, lnurl);
-  request.amount = amount;
-  paysplit_string_dup(&request.currency, currency);
-  request.comment.is_some = comment && *comment;
-  if (request.comment.is_some) {
-    paysplit_string_dup(&request.comment.val, comment);
-  }
-  paysplit_string_dup(&request.description, description);
-  request.max_sat.is_some = max_sat > 0;
-  request.max_sat.val = max_sat;
-  request.extra.ptr = NULL;
-  request.extra.len = 0;
-  lnbits_extension_host_pay_lnurl(&request, &response);
-  lnbits_extension_host_pay_lnurl_request_free(&request);
-
-  LnbitsPayResponse pay_response = {
-    .ok = response.ok,
-    .error = copy_optional_paysplit_string(&response.error),
-    .checking_id = copy_optional_paysplit_string(&response.checking_id),
-    .payment_hash = copy_optional_paysplit_string(&response.payment_hash),
-    .status = copy_optional_paysplit_string(&response.status),
-    .amount_msat = response.amount_msat,
-    .fee_msat = response.fee_msat,
-    .pending = response.pending,
-    .success = response.success,
-  };
-  lnbits_extension_host_pay_invoice_response_free(&response);
-  return pay_response;
-}
-
 static char *ok_json(const char *data_json) {
   Buffer buffer;
   buffer_init(&buffer);
@@ -682,6 +641,8 @@ static Source parse_source(const char *json) {
   source.wallet_id = json_string_value(json, "wallet_id");
   source.wallet_name = json_string_value(json, "wallet_name");
   source.fee_reserve_sat = (int64_t)json_number_value(json, "fee_reserve_sat", 0);
+  source.service_fee_bps = (uint32_t)json_number_value(json, "service_fee_bps", 0);
+  source.internal_fee_bps = (uint32_t)json_number_value(json, "internal_fee_bps", 0);
   source.max_amount = (int64_t)json_number_value(json, "max_amount", 0);
   source.enabled = json_bool_value(json, "enabled", false);
   source.notification_channels = parse_notification_channels(json, "notification_channels");
@@ -718,11 +679,14 @@ static char *source_to_json(const Source *source) {
   buffer_append(
     &buffer,
     "{\"id\":\"%s\",\"wallet_id\":\"%s\",\"wallet_name\":\"%s\","
+    "\"service_fee_bps\":%u,\"internal_fee_bps\":%u,"
     "\"max_amount\":%lld,\"fee_reserve_sat\":%lld,\"enabled\":%s,\"created_at\":%llu,\"updated_at\":%llu,"
     "\"notification_channels\":[",
     id,
     wallet_id,
     wallet_name,
+    source->service_fee_bps,
+    source->internal_fee_bps,
     (long long)source->max_amount,
     (long long)source->fee_reserve_sat,
     source->enabled ? "true" : "false",
@@ -849,7 +813,16 @@ char *get_source(const char *request_json) {
   Buffer filters;
   buffer_init(&filters);
   buffer_append(&filters, "{\"source_wallet_id\":\"%s\"}", wallet_id);
-  char *recent = lnbits_storage_get_paginated(SPLIT_TABLE, filters.data, "", "[]", "created_at", true, 50, 0);
+  double offset = json_number_value(request_json, "offset", 0);
+  char *query = json_string_value(request_json, "offset");
+  if (*query) {
+    if (strspn(query, "0123456789") != strlen(query)) return error_json("Invalid history offset.");
+    offset = strtod(query, NULL);
+  }
+  if (!isfinite(offset) || offset < 0 || offset > UINT32_MAX || floor(offset) != offset)
+    return error_json("Invalid history offset.");
+  char *recent = lnbits_storage_get_paginated(SPLIT_TABLE, filters.data, "", "[]",
+                                               "created_at", true, 50, (uint32_t)offset);
   free(filters.data);
   Buffer data;
   buffer_init(&data);
@@ -898,12 +871,25 @@ char *save_source(const char *request_json) {
       floor(reserve) != reserve || floor(maximum) != maximum) {
     return error_json("Use nonnegative whole sats for reserve and maximum.");
   }
-  unsigned int wallet_calls = 0;
+  double service = json_number_value(request_json, "serviceFeeBps",
+                                     json_field(request_json, "serviceFeeBps") ? NAN : 0);
+  double internal = json_number_value(request_json, "internalFeeBps",
+                                      json_field(request_json, "internalFeeBps") ? NAN : 0);
+  if (!isfinite(service) || service < 0 || service > 10000 || floor(service) != service ||
+      !isfinite(internal) || internal < 0 || internal > 10000 || floor(internal) != internal)
+    return error_json("Use whole basis points between 0 and 10000 for service fees.");
+  if (targets.len > 20) return error_json("Too many targets.");
+  if (targets.len > EVENT_TRANSFERS) {
+    // Older versions accepted up to 20 external recipients. Allow their
+    // owners to edit or reduce those rules without expanding such batches.
+    char *rows = load_targets_for_wallet(wallet_id);
+    TargetList old = parse_targets_array(rows);
+    if (targets.len > old.len) return error_json("Use at most 10 targets.");
+    free(rows);
+    free_target_list(&old);
+  }
   unsigned int total_basis_points = 0;
   for (size_t i = 0; i < targets.len; i++) {
-    // Default LNbits event budget. Internal sends also create an invoice.
-    wallet_calls += internal_target(targets.items[i].lnurl) ? 2 : 1;
-    if (wallet_calls > 20) return error_json("Too many targets for the wallet call budget.");
     double percent = targets.items[i].percent;
     if (!isfinite(percent) || percent < 0.01 || percent > 100 ||
         fabs(percent * 100 - round(percent * 100)) > 0.000001) {
@@ -937,6 +923,8 @@ char *save_source(const char *request_json) {
     .wallet_id = wallet_id,
     .wallet_name = wallet_name && *wallet_name ? wallet_name : wallet_id,
     .fee_reserve_sat = (int64_t)reserve,
+    .service_fee_bps = (uint32_t)service,
+    .internal_fee_bps = (uint32_t)internal,
     .max_amount = (int64_t)maximum,
     .enabled = json_bool_value(request_json, "enabled", true),
     .notification_channels = parse_notification_channels(request_json, "notificationChannels"),
@@ -1069,77 +1057,310 @@ static bool claim_receipt(const char *wallet, const char *hash) {
   return true;
 }
 
-static LnbitsPayResponse pay_internal(const char *wallet, const char *id, uint64_t sats) {
-  lnbits_extension_host_create_invoice_public_request_t invoice_request = {0};
-  lnbits_extension_host_invoice_t invoice = {0};
-  paysplit_string_dup(&invoice_request.source_id, id);
-  invoice_request.amount = (double)sats;
-  paysplit_string_dup(&invoice_request.currency, "sat");
-  paysplit_string_dup(&invoice_request.memo, "PaySplit transfer");
-  lnbits_extension_host_create_invoice_public(&invoice_request, &invoice);
-  lnbits_extension_host_create_invoice_public_request_free(&invoice_request);
+// Service fees are separate from the routing reserve. Core does not expose
+// the service rate, cap or internal exemption to an invoice-paid event.
+// Round the owner's budget up to one msat and never pay a fractional sat.
+static bool fits_budget(const Source *source, uint64_t budget, uint64_t sats, bool internal) {
+  uint64_t bps = internal ? source->internal_fee_bps : source->service_fee_bps;
+  uint64_t available = budget - sats * 1000;
+  uint64_t service = (sats / 10) * bps + ((sats % 10) * bps + 9) / 10;
+  if (service > available) return false;
+  if (internal) return true;
+  available -= service;
+  // Preserve any larger minimum retained by an existing installation.
+  if ((uint64_t)source->fee_reserve_sat > available / 1000) return false;
+  lnbits_extension_utils_fee_reserve_request_t request = {.amount_msat = sats * 1000};
+  lnbits_extension_utils_fee_reserve_response_t result = {0};
+  lnbits_extension_utils_fee_reserve(&request, &result);
+  return result.fee_reserve_msat <= available;
+}
 
-  lnbits_extension_host_pay_invoice_request_t pay = {0};
+static uint64_t payout_sats(const Source *source, uint64_t budget, bool internal) {
+  // Both charges are monotone in the outgoing amount. Search whole sats so
+  // a percentage reserve is computed on the actual payment, not the receipt.
+  uint64_t low = 0, high = budget / 1000;
+  while (low < high) {
+    uint64_t mid = low + (high - low + 1) / 2;
+    if (fits_budget(source, budget, mid, internal)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+typedef struct {
+  const char *id, *wallet, *target, *source_hash, *recipient, *destination;
+  const char *status, *hash, *checking;
+  uint64_t sats, created;
+} Transfer;
+
+static bool read_transfer(const char *row, Transfer *t) {
+  if (!row) return false;
+  *t = (Transfer){
+    .id = json_string_value(row, "id"),
+    .wallet = json_string_value(row, "source_wallet_id"),
+    .target = json_string_value(row, "target_id"),
+    .source_hash = json_string_value(row, "source_payment_hash"),
+    .recipient = json_string_value(row, "recipient_wallet"),
+    .destination = json_string_value(row, "destination"),
+    .status = json_string_value(row, "status"),
+    .hash = json_string_value(row, "target_payment_hash"),
+    .checking = json_string_value(row, "checking_id"),
+    .sats = (uint64_t)json_number_value(row, "amount_sat", 0),
+    .created = (uint64_t)json_number_value(row, "created_at", 0)
+  };
+  return valid_id(t->id) && valid_id(t->wallet) && valid_id(t->target) &&
+         valid_id(t->source_hash) && (!*t->recipient || valid_id(t->recipient)) &&
+         t->sats && t->sats <= 2100000000000000ULL;
+}
+
+static bool write_transfer(const Transfer *t, const char *status, const char *hash,
+                           const char *checking, const char *error) {
+  return save_split(t->id, t->wallet, t->target, t->source_hash, t->recipient,
+                    t->destination, t->sats, t->created, status, hash, checking, error);
+}
+
+static bool may_resume(const Transfer *t) {
+  if (*t->hash || *t->checking || !lnbits_storage_get("claims", t->source_hash))
+    return false;
+  char *source = lnbits_storage_get(SOURCE_TABLE, t->wallet);
+  char *target = lnbits_storage_get(TARGET_TABLE, t->target);
+  if (!source || !target || !json_bool_value(source, "enabled", false) ||
+      strcmp(t->wallet, json_string_value(target, "source_wallet_id")) ||
+      strcmp(t->destination, json_string_value(target, "lnurl"))) return false;
+  double maximum = json_number_value(source, "max_amount", 0);
+  if (maximum && t->sats > maximum) return false;
+  if (internal_target(t->destination))
+    return *t->recipient && !strcmp(t->recipient, t->destination + 7) &&
+           strcmp(t->wallet, t->recipient);
+  return !*t->recipient && looks_like_lnurl_target(t->destination);
+}
+
+static char *payment_memo(const Transfer *t) {
+  Buffer memo;
+  buffer_init(&memo);
+  buffer_append(&memo, "PaySplit transfer %s", t->id);
+  return memo.data;
+}
+
+// Both operations only prepare an invoice. A timeout here leaves an unsent
+// transfer. The signed invoice is checked before reserving its hash.
+static char *prepare_invoice(const Transfer *t, char **hash) {
+  char *bolt11;
+  const char *expected = NULL;
+  if (*t->recipient) {
+    lnbits_extension_host_create_invoice_public_request_t request = {.amount = (double)t->sats};
+    lnbits_extension_host_invoice_t invoice = {0};
+    paysplit_string_dup(&request.source_id, t->id);
+    paysplit_string_dup(&request.currency, "sat");
+    paysplit_string_dup(&request.memo, "PaySplit transfer");
+    lnbits_extension_host_create_invoice_public(&request, &invoice);
+    expected = copy_paysplit_string(&invoice.payment_hash);
+    bolt11 = copy_paysplit_string(&invoice.payment_request);
+    lnbits_extension_host_create_invoice_public_request_free(&request);
+    lnbits_extension_host_invoice_free(&invoice);
+  } else {
+    lnbits_extension_host_pay_lnurl_request_t request = {
+      .amount = (double)t->sats, .fetch_only = true, .max_sat = {true, t->sats}
+    };
+    lnbits_extension_host_pay_invoice_response_t result = {0};
+    paysplit_string_dup(&request.wallet_id, t->wallet);
+    paysplit_string_dup(&request.lnurl, t->destination);
+    paysplit_string_dup(&request.currency, "sat");
+    paysplit_string_dup(&request.description, "PaySplit transfer");
+    lnbits_extension_host_pay_lnurl(&request, &result);
+    if (!result.ok || !result.payment_request.is_some) return NULL;
+    bolt11 = copy_optional_paysplit_string(&result.payment_request);
+    lnbits_extension_host_pay_lnurl_request_free(&request);
+    lnbits_extension_host_pay_invoice_response_free(&result);
+  }
+  lnbits_extension_utils_lightning_invoice_t request = {0};
+  lnbits_extension_utils_lightning_decoded_t decoded = {0};
+  paysplit_string_dup(&request.bolt11, bolt11);
+  lnbits_extension_utils_lightning_decode_invoice(&request, &decoded);
+  *hash = copy_optional_paysplit_string(&decoded.payment_hash);
+  bool valid = decoded.valid && decoded.amount_msat.is_some &&
+               decoded.amount_msat.val == t->sats * 1000 && valid_id(*hash) &&
+               (!expected || !strcmp(expected, *hash));
+  lnbits_extension_utils_lightning_invoice_free(&request);
+  lnbits_extension_utils_lightning_decoded_free(&decoded);
+  return valid ? bolt11 : NULL;
+}
+
+static const char *dispatch(const Transfer *t) {
+  char *hash = NULL;
+  char *bolt11 = prepare_invoice(t, &hash);
+  if (!bolt11) return "unsent";
+
+  // Initial delivery and recovery use the same dispatch boundary. Check
+  // the persisted state under the owner lock. Do not spend on a lost commit.
+  start_transaction();
+  char *row = lnbits_storage_get(SPLIT_TABLE, t->id);
+  bool ready = row && !strcmp(json_string_value(row, "status"), "unsent") &&
+               !*json_string_value(row, "target_payment_hash") &&
+               !*json_string_value(row, "checking_id") &&
+               write_transfer(t, "reserved", hash, "", "");
+  if (!finish_transaction(ready) || !ready) return NULL;
+
+  lnbits_extension_host_pay_invoice_request_t pay = {.max_sat = {true, t->sats}};
   lnbits_extension_host_pay_invoice_response_t result = {0};
-  paysplit_string_dup(&pay.wallet_id, wallet);
-  paysplit_string_dup(&pay.description, "PaySplit transfer");
-  pay.max_sat.is_some = true;
-  pay.max_sat.val = sats;
-  pay.payment_request = invoice.payment_request;
+  paysplit_string_dup(&pay.wallet_id, t->wallet);
+  paysplit_string_dup(&pay.payment_request, bolt11);
+  paysplit_string_dup(&pay.description, payment_memo(t));
   lnbits_extension_host_pay_invoice(&pay, &result);
   lnbits_extension_host_pay_invoice_request_free(&pay);
-  LnbitsPayResponse out = {
-    .ok = result.ok, .amount_msat = result.amount_msat,
-    .pending = result.pending, .success = result.success,
-    .payment_hash = copy_optional_paysplit_string(&result.payment_hash),
-    .checking_id = copy_optional_paysplit_string(&result.checking_id),
-    .status = copy_optional_paysplit_string(&result.status),
-    .error = copy_optional_paysplit_string(&result.error)
-  };
-  if (out.ok && (invoice.payment_hash.len != strlen(out.payment_hash) ||
-      memcmp(invoice.payment_hash.ptr, out.payment_hash, invoice.payment_hash.len))) abort();
-  paysplit_string_free(&invoice.payment_hash);
+  char *status = copy_optional_paysplit_string(&result.status);
+  char *checking = copy_optional_paysplit_string(&result.checking_id);
+  bool matches = !strcmp(hash, copy_optional_paysplit_string(&result.payment_hash)) &&
+                 result.amount_msat == t->sats * 1000;
+  const char *outcome = "unconfirmed";
+  if (matches && result.ok && result.success && !result.pending && !strcmp(status, "success"))
+    outcome = "success";
+  else if (matches && result.ok && result.pending && !result.success && !strcmp(status, "pending"))
+    outcome = "pending";
+  else if (matches && !result.pending && !result.success &&
+           (!strcmp(status, "failed") || !strcmp(status, "fail")))
+    outcome = "failed";
+  // A generic host error cannot prove that the payment failed.
+  bool saved = write_transfer(t, outcome, hash, matches ? checking : "",
+                              matches ? "" : "Verify the debit in wallet history.");
   lnbits_extension_host_pay_invoice_response_free(&result);
-  return out;
+  return saved ? outcome : NULL;
+}
+
+// A refresh by hash returns an unsigned amount. Require matching evidence
+// of an outgoing PaySplit transfer before relying on a hash alone.
+static bool has_debit(const Transfer *t) {
+  lnbits_extension_host_list_payments_request_t query = {.limit = {true, 100}};
+  paysplit_string_dup(&query.wallet_id, t->wallet);
+  query.direction.is_some = query.tag.is_some = true;
+  paysplit_string_dup(&query.direction.val, "outgoing");
+  paysplit_string_dup(&query.tag.val, EXT_ID);
+  if (t->created && t->created <= UINT32_MAX) {
+    query.from.is_some = true;
+    query.from.val = (uint32_t)t->created;
+  }
+  char *memo = payment_memo(t);
+  for (size_t page = 0; page < 10; page++) {
+    lnbits_extension_host_list_payments_response_t result = {0};
+    lnbits_extension_host_list_payments(&query, &result);
+    for (size_t i = 0; i < result.items.len; i++) {
+      lnbits_extension_host_wallet_payment_summary_t *item = &result.items.ptr[i];
+      if (!strcmp(t->hash, copy_paysplit_string(&item->payment_hash)) &&
+          !strcmp(memo, copy_optional_paysplit_string(&item->memo)) &&
+          !strcmp(EXT_ID, copy_optional_paysplit_string(&item->tag)) &&
+          item->amount_msat == -(int64_t)t->sats * 1000 &&
+          item->timestamp >= t->created) return true;
+    }
+    if (!result.next_cursor.is_some) break;
+    query.cursor.is_some = true;
+    paysplit_string_dup(&query.cursor.val, copy_optional_paysplit_string(&result.next_cursor));
+    lnbits_extension_host_list_payments_response_free(&result);
+  }
+  return false;
 }
 
 static char *refresh_split(const char *json) {
   char *id = json_string_value(json, "splitId");
-  char *row = valid_id(id) ? lnbits_storage_get(SPLIT_TABLE, id) : NULL;
-  if (!row) return error_json("Unknown transfer.");
-  char *wallet = json_string_value(row, "source_wallet_id");
-  char *checking = json_string_value(row, "checking_id");
-  char *hash = json_string_value(row, "target_payment_hash");
-  char *status = json_string_value(row, "status");
-  int64_t sats = (int64_t)json_number_value(row, "amount_sat", 0);
-  if (!valid_id(wallet) || !*checking || !*hash || sats <= 0 ||
-      strcmp(status, "pending")) return error_json("No verifiable pending payment.");
-
+  Transfer t;
+  if (!valid_id(id) || !read_transfer(lnbits_storage_get(SPLIT_TABLE, id), &t))
+    return error_json("Unknown transfer.");
+  if (!*t.hash || (strcmp(t.status, "pending") && strcmp(t.status, "reserved") &&
+                   strcmp(t.status, "unconfirmed")))
+    return error_json("No verifiable payment.");
+  if (!*t.checking && !has_debit(&t))
+    return error_json("No matching outgoing PaySplit debit found. Keep this share reserved and review wallet history.");
   lnbits_extension_host_refresh_request_t req = {0};
   lnbits_extension_host_refresh_response_t result = {0};
-  paysplit_string_dup(&req.wallet_id, wallet);
-  paysplit_string_dup(&req.checking_id, checking);
+  paysplit_string_dup(&req.wallet_id, t.wallet);
+  paysplit_string_dup(&req.checking_id, *t.checking ? t.checking : t.hash);
   lnbits_extension_host_refresh_payment(&req, &result);
-  if (strcmp(checking, copy_paysplit_string(&result.checking_id)) ||
-      strcmp(hash, copy_paysplit_string(&result.payment_hash)) ||
-      result.amount_msat != (uint64_t)sats * 1000)
+  char *checking = copy_paysplit_string(&result.checking_id);
+  if (!*checking || (*t.checking && strcmp(t.checking, checking)) ||
+      strcmp(t.hash, copy_paysplit_string(&result.payment_hash)) ||
+      result.amount_msat != t.sats * 1000)
     return error_json("Payment identity mismatch.");
-  if (result.pending) return ok_json("{\"status\":\"pending\"}");
-  char *next = copy_paysplit_string(&result.status);
-  if (strcmp(next, result.success ? "success" : "failed"))
-    return error_json("Payment is not final.");
-  char *source_hash = json_string_value(row, "source_payment_hash");
-  char *target = json_string_value(row, "target_id");
-  char *recipient = json_string_value(row, "recipient_wallet");
-  if (!valid_id(source_hash) || !valid_id(target) || (*recipient && !valid_id(recipient)) ||
-      !save_split(id, wallet, target, source_hash, recipient, json_string_value(row, "destination"), sats,
-        (uint64_t)json_number_value(row, "created_at", 0), next, hash, checking, ""))
+  const char *next = result.pending ? "pending" : result.success ? "success" : "failed";
+  if ((result.pending && result.success) || strcmp(next, copy_paysplit_string(&result.status)))
+    return error_json("Inconsistent payment status.");
+  if (!write_transfer(&t, next, t.hash, checking, ""))
     return error_json("Could not save payment status.");
-  return ok_json(result.success ? "{\"status\":\"success\"}" : "{\"status\":\"failed\"}");
+  return ok_json(result.pending ? "{\"status\":\"pending\"}" :
+                 result.success ? "{\"status\":\"success\"}" : "{\"status\":\"failed\"}");
 }
 
 void exports_paysplit_refresh_split(paysplit_string_t *input, paysplit_string_t *ret) {
   paysplit_return_string(ret, refresh_split(paysplit_string_to_c(input)));
+}
+
+// Only a user schedule or event can spend under background grants. A route
+// must never substitute wallet.pay_invoice or accept a caller's payment data.
+static bool ensure_schedule(void) {
+  lnbits_extension_scheduler_query_t query = {.limit = 1};
+  lnbits_extension_scheduler_page_t page = {0};
+  paysplit_string_dup(&query.scope, "user");
+  lnbits_extension_scheduler_list_schedules(&query, &page);
+  char *jobs = copy_paysplit_string(&page.schedules_json);
+  const char *first = strchr(jobs, '{');
+  if (first) return !strcmp(json_string_value(first, "handler"), "resume-queued") &&
+                    json_bool_value(first, "enabled", false);
+
+  lnbits_extension_scheduler_settings_t settings = {.enabled = true};
+  lnbits_extension_scheduler_job_t job = {0};
+  paysplit_string_dup(&settings.scope, "user");
+  paysplit_string_dup(&settings.handler, "resume-queued");
+  paysplit_string_dup(&settings.cron_expression, "* * * * *");
+  paysplit_string_dup(&settings.timezone, "UTC");
+  paysplit_string_dup(&settings.payload_json, "{}");
+  lnbits_extension_scheduler_set_schedule(&settings, &job);
+  return json_bool_value(copy_paysplit_string(&job.schedule_json), "enabled", false);
+}
+
+static char *resume_split(const char *json) {
+  char *id = json_string_value(json, "splitId");
+  bool cancel = json_bool_value(json, "cancel", false);
+  Transfer t;
+  if (!valid_id(id) || !read_transfer(lnbits_storage_get(SPLIT_TABLE, id), &t) ||
+      strcmp(t.status, cancel ? "queued" : "unsent"))
+    return error_json("Only untouched transfers can be queued or cancelled.");
+  if (!cancel && (!may_resume(&t) || !owned_lightning_wallet(t.wallet)))
+    return error_json("Review the original wallet, recipient and active configuration.");
+  if (!cancel && !ensure_schedule())
+    return error_json("The recovery schedule is paused. Review it in LNbits.");
+
+  start_transaction();
+  char *row = lnbits_storage_get(SPLIT_TABLE, id);
+  bool saved = row && !strcmp(t.status, json_string_value(row, "status")) &&
+               write_transfer(&t, cancel ? "unsent" : "queued", "", "", "");
+  if (!finish_transaction(saved) || !saved) return error_json("Transfer changed. Reload the wallet.");
+  return ok_json(cancel ? "{\"status\":\"unsent\"}" : "{\"status\":\"queued\"}");
+}
+
+static char *resume_queued(void) {
+  // Consume one explicit authorization before preparing a new invoice.
+  // Even an interrupted preparation requires a fresh click to queue it again.
+  start_transaction();
+  char *rows = lnbits_storage_get_paginated(SPLIT_TABLE, "{\"status\":\"queued\"}",
+                                            "", "[]", "created_at", false, 1, 0);
+  Transfer t;
+  if (!rows || !read_transfer(strchr(rows, '{'), &t) || strcmp(t.status, "queued")) {
+    finish_transaction(false);
+    return ok_json("{}");
+  }
+  bool eligible = may_resume(&t);
+  bool saved = write_transfer(&t, "unsent", "", "", "");
+  if (!finish_transaction(saved) || !saved) return error_json("Could not dequeue transfer.");
+  if (!eligible) return error_json("Split configuration changed.");
+  if (!dispatch(&t)) return error_json("Transfer interrupted. Review the wallet.");
+  return ok_json("{}");
+}
+
+void exports_paysplit_resume_split(paysplit_string_t *input, paysplit_string_t *ret) {
+  paysplit_return_string(ret, resume_split(paysplit_string_to_c(input)));
+}
+
+void exports_paysplit_resume_queued(paysplit_string_t *input, paysplit_string_t *ret) {
+  (void)input;
+  paysplit_return_string(ret, resume_queued());
 }
 
 char *record_payment(const char *event_json) {
@@ -1157,15 +1378,18 @@ char *record_payment(const char *event_json) {
       json_bool_value(event_json, "splitted", false) ||
       json_bool_value(event_json, "background_payment", false))
     return ok_json("{\"skipped\":\"split payment\"}");
-  double amount_msat = json_number_value(event_json, "amount_msat", 0);
-  if (amount_msat <= 0) {
-    amount_msat = json_number_value(event_json, "amountMsat", 0);
-  }
-  if (amount_msat <= 0) {
-    amount_msat = json_number_value(event_json, "amount", 0);
-  }
-  if (!isfinite(amount_msat) || amount_msat > 2.1e18) return error_json("Invalid amount.");
-  int64_t amount_sat = (int64_t)floor(amount_msat / 1000.0);
+  // The host serializes integer msats. Avoid rounding up near a whole-sat
+  // boundary above the exact range of IEEE-754 doubles.
+  const char *amount = json_field(event_json, "amount_msat");
+  if (!amount) amount = json_field(event_json, "amountMsat");
+  if (!amount) amount = json_field(event_json, "amount");
+  if (!amount || !isdigit((unsigned char)*amount))
+    return ok_json("{\"skipped\":\"invalid amount\"}");
+  char *end = NULL;
+  uint64_t amount_msat = strtoull(amount, &end, 10);
+  if (!strchr(",}", *skip_ws(end)) || amount_msat > 2100000000000000000ULL)
+    return error_json("Invalid amount.");
+  int64_t amount_sat = (int64_t)(amount_msat / 1000);
   if (amount_sat <= 0) {
     free(wallet_id);
     free(payment_hash);
@@ -1189,7 +1413,7 @@ char *record_payment(const char *event_json) {
     free_source(&source);
     return ok_json("{\"skipped\":\"source disabled\"}");
   }
-  if (source.max_amount > 0 && amount_sat > source.max_amount) {
+  if (source.max_amount > 0 && amount_msat > (uint64_t)source.max_amount * 1000) {
     finish_transaction(false);
     free(wallet_id);
     free(payment_hash);
@@ -1218,20 +1442,21 @@ char *record_payment(const char *event_json) {
   // Commit the entire plan with the claim. A trap leaves a visible boundary
   // between ambiguous sends (reserved) and untouched destinations (unsent).
   uint64_t now = lnbits_now();
-  typedef struct { char *id; int64_t sats; } Transfer;
   Transfer *plan = calloc(targets.len, sizeof(Transfer));
   if (targets.len && !plan) abort();
   for (size_t i = 0; i < targets.len; i++) {
     Target *t = &targets.items[i];
     bool internal = internal_target(t->lnurl);
     uint64_t bps = (uint64_t)round(t->percent * 100);
-    int64_t share = (amount_sat / 10000) * bps + (amount_sat % 10000) * bps / 10000;
-    if (!internal) share -= source.fee_reserve_sat;
-    if (share <= 0) continue;
-    plan[i] = (Transfer){lnbits_random_id("split"), share};
-    if (!save_split(plan[i].id, wallet_id, t->id, payment_hash,
-                    internal ? t->lnurl + 7 : "", t->lnurl, share,
-                    now, "unsent", "", "", "")) {
+    uint64_t budget = (amount_msat / 10000) * bps + (amount_msat % 10000) * bps / 10000;
+    uint64_t share = payout_sats(&source, budget, internal);
+    if (!share) continue;
+    plan[i] = (Transfer){
+      .id = lnbits_random_id("split"), .wallet = wallet_id, .target = t->id,
+      .source_hash = payment_hash, .recipient = internal ? t->lnurl + 7 : "",
+      .destination = t->lnurl, .sats = share, .created = now, .status = "unsent"
+    };
+    if (!write_transfer(&plan[i], "unsent", "", "", "")) {
       finish_transaction(false);
       return error_json("Could not record the full transfer plan.");
     }
@@ -1241,59 +1466,31 @@ char *record_payment(const char *event_json) {
   uint32_t sent = 0;
   uint32_t failed = 0;
   uint32_t pending = 0;
+  uint32_t unsent = 0;
   Buffer notification;
   buffer_init(&notification);
   buffer_append(&notification, "Received amount: %lld sats", (long long)amount_sat);
 
   for (size_t i = 0; i < targets.len; i++) {
     if (!plan[i].id) continue;
-    int64_t split_sat = plan[i].sats;
-    Target *t = &targets.items[i];
-    bool internal = internal_target(t->lnurl);
-    const char *recipient = internal ? t->lnurl + 7 : "";
-    char *split_id = plan[i].id;
-    if (!save_split(split_id, wallet_id, t->id, payment_hash, recipient, t->lnurl, split_sat,
-                    now, "reserved", "", "", ""))
-      return error_json("Could not reserve transfer.");
-    LnbitsPayResponse pay_response = internal
-      ? pay_internal(wallet_id, split_id, (uint64_t)split_sat)
-      : lnbits_pay_lnurl(wallet_id, t->lnurl, (double)split_sat, "sat", NULL,
-                         "PaySplit split payment", (uint64_t)split_sat, NULL);
-    if (pay_response.ok && pay_response.amount_msat != (uint64_t)split_sat * 1000)
-      return error_json("Unexpected transfer amount. Review the wallet.");
-    bool confirmed = pay_response.ok && pay_response.success && !pay_response.pending &&
-                     !strcmp(pay_response.status, "success") && *pay_response.payment_hash;
-    bool rejected = !pay_response.pending && !pay_response.success &&
-                    (!strcmp(pay_response.status, "fail") || !strcmp(pay_response.status, "failed"));
-    const char *outcome = confirmed ? "success" : rejected ? "fail" :
-      pay_response.pending ? "pending" : "unconfirmed";
+    // Preparation and dispatch each use one wallet call. Preserve untouched
+    // recipients in legacy batches when the default budget would be exceeded.
+    uint32_t ordinal = sent + pending + failed + unsent + 1;
+    const char *outcome = ordinal <= EVENT_TRANSFERS ? dispatch(&plan[i]) : "unsent";
+    if (!outcome) return error_json("Transfer interrupted. Review the wallet.");
     const char *label = targets.items[i].alias && *targets.items[i].alias ?
       targets.items[i].alias : targets.items[i].lnurl;
     buffer_append(
       &notification,
       "\nSplit %u: %s %lld sats. %s",
-      sent + pending + failed + 1,
+      ordinal,
       label,
-      (long long)split_sat,
-      outcome);
-    if (!save_split(split_id, wallet_id, t->id, payment_hash, recipient, t->lnurl, split_sat, now,
-                    !strcmp(outcome, "fail") ? "failed" : outcome,
-                    pay_response.payment_hash, pay_response.checking_id, pay_response.error))
-      return error_json("Could not record transfer. Review the wallet.");
-
-    if (confirmed) {
-      sent++;
-    } else if (!rejected) {
-      pending++;
-    } else {
-      failed++;
-    }
-
-    free(split_id);
-    free(pay_response.error);
-    free(pay_response.checking_id);
-    free(pay_response.payment_hash);
-    free(pay_response.status);
+      (long long)plan[i].sats,
+      !strcmp(outcome, "failed") ? "fail" : outcome);
+    if (!strcmp(outcome, "success")) sent++;
+    else if (!strcmp(outcome, "failed")) failed++;
+    else if (!strcmp(outcome, "unsent")) unsent++;
+    else pending++;
   }
 
   free(plan);
@@ -1302,7 +1499,9 @@ char *record_payment(const char *event_json) {
 
   Buffer data;
   buffer_init(&data);
-  buffer_append(&data, "{\"sent\":%u,\"failed\":%u,\"pending\":%u}", sent, failed, pending);
+  buffer_append(&data, "{\"sent\":%u,\"failed\":%u,\"pending\":%u", sent, failed, pending);
+  if (unsent) buffer_append(&data, ",\"unsent\":%u", unsent);
+  buffer_append(&data, "}");
   char *response = ok_json(data.data);
   free(data.data);
   free(wallet_id);

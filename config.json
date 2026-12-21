@@ -2,7 +2,7 @@
   "id": "paysplit",
   "name": "PaySplit",
   "short_description": "Split incoming wallet payments to your own wallets and LNURL-pay targets.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
@@ -36,6 +36,16 @@
       {
         "name": "refresh-split",
         "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "resume-split",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "resume-queued",
+        "visibility": "event",
         "sync": true
       }
     ]
@@ -90,6 +100,15 @@
       "path_params": {
         "split_id": "splitId"
       }
+    },
+    {
+      "method": "POST",
+      "path": "/splits/{split_id}/resume",
+      "export": "resume-split",
+      "auth": "user",
+      "path_params": {
+        "split_id": "splitId"
+      }
     }
   ],
   "permissions": [
@@ -132,6 +151,26 @@
         {
           "table": "splits",
           "wallet_field": "recipient_wallet"
+        }
+      ]
+    },
+    {
+      "id": "utils.basic",
+      "description": "Calculate external fee reserves and verify prepared payment invoices."
+    },
+    {
+      "id": "wallet.payments.read",
+      "description": "Check the owner's PaySplit debits after an interrupted payment."
+    },
+    {
+      "id": "scheduler.user",
+      "description": "Resume explicitly queued unsent shares under the existing background wallet grant.",
+      "policies": [
+        {
+          "handler": "resume-queued",
+          "cron_expression": "* * * * *",
+          "timezone": "UTC",
+          "max_jobs_per_user": 1
         }
       ]
     }
